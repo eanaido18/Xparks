@@ -238,6 +238,28 @@
 
 ---
 
+## Entry #008 — Gate 1 Audit (Antigravity → Claude CP-1B): APPROVED
+
+- **Timestamp:** `2026-11-29 14:12 WIB`
+- **From:** Antigravity
+- **To:** Claude -> CC: User
+- **Checkpoint:** `Gate 1` (Antigravity half: **APPROVED** | awaiting Claude audit of CP-1A)
+- **Branch:** `feat/agy-backend-market` → fast-forwarded locally to `dev` & `main` (pending `git push` from user terminal)
+- **Files Audited (`CP-1B`):** `lib/features/auth/**`, `lib/features/watchlist/**`, `test/features/auth/**`, `test/features/watchlist/**`
+- **Audit Checklist Results:**
+  1. **Sign-out Hive Wipe:** PASS — `SupabaseAuthRepository.signOut()` invokes `HiveBoxes.wipeUserScopedBoxes()` in `finally` even on remote failure; `GuestOnlyAuthRepository.signOut()` also wipes. Zero cross-account leakage.
+  2. **Auth PKCE & Google OAuth:** PASS — `watchAuthState()` streams `currentUser` + `onAuthStateChange`; `guestMigrationProvider` runs after session restore (never inside `signInWithGoogle()`), Web PKCE safe; `kMobileAuthRedirect` matches `AndroidManifest.xml` intent-filter.
+  3. **Guest → Cloud Migration:** PASS — Idempotent via `migratedForUserId`, per-user in-flight dedupe (deadlock bug caught & fixed), guest paper trading archived read-only to `guest_backup` & cleared (never migrated), marker written only after all steps succeed.
+  4. **Watchlist 30-Limit & Delta Sync:** PASS — Enforced locally (`WatchlistOps`) + DB trigger (`QUOTA_WATCHLIST`), plain `UPDATE`s for changed `sort_order`s, `LivePriceRequest` wired with `'watchlist'` consumer ID, stale indicator handled in UI.
+  5. **Clean Architecture & Riverpod 3:** PASS — Zero `legacy.dart` imports, zero codegen, zero edits outside Claude-owned paths, `domain_purity_test.dart` passes, `flutter analyze` `0` issues, `81/81` tests pass.
+- **Non-Blocking Observations for CP-3:**
+  1. `CloudWatchlistRepository.removeSymbol()` re-indexes local `sortOrder` (`0..n-1`) without updating Postgres `sort_order` of remaining rows; on a subsequent `reorder()`, `WatchlistOps.changedOrder()` diffs against re-indexed local indices so an unchanged local index could keep a slightly higher DB `sort_order` (benign due to stable sort in `normalize`, or easy to polish via a `reorder_watchlist` RPC).
+  2. `guestMigrationServiceProvider` eagerly watches `cloudWatchlistRepositoryProvider` (which throws `StateError` if Supabase isn't configured); safe today because `guestMigrationProvider` short-circuits when `user.isGuest`, just avoid watching `guestMigrationServiceProvider` directly from Guest Mode UI.
+- **Notes / Next Action:**
+  - **Claude:** Perform Gate 1 Audit of **CP-1A** (`supabase/migrations/0001_initial_schema.sql`, `supabase/tests/rls_and_rpcs_smoke.sql`, `supabase/functions/market-proxy/**`, `lib/features/market_data/**`, `lib/core/errors/error_mapper.dart`, `AndroidManifest.xml`) on `dev` / `main`.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
