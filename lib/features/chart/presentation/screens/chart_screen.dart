@@ -5,11 +5,13 @@ import 'package:xparks/core/utils/responsive_layout.dart';
 import 'package:xparks/features/chart/domain/entities/chart_series_type.dart';
 import 'package:xparks/features/chart/domain/entities/chart_workspace.dart';
 import 'package:xparks/features/chart/domain/entities/drawing_tool_type.dart';
+import 'package:xparks/features/chart/presentation/controllers/active_symbol_controller.dart';
 import 'package:xparks/features/chart/presentation/controllers/chart_candles_controller.dart';
 import 'package:xparks/features/chart/presentation/controllers/workspace_sync_controller.dart';
 import 'package:xparks/features/chart/presentation/widgets/ohlcv_header_bar.dart';
 import 'package:xparks/features/chart/presentation/widgets/swm_chart_canvas.dart';
 import 'package:xparks/features/market_data/domain/entities/candle.dart';
+import 'package:xparks/features/market_data/domain/entities/market_symbol.dart';
 import 'package:xparks/features/market_data/presentation/providers/live_price_providers.dart';
 
 /// Responsive TradingView-style screen:
@@ -20,6 +22,7 @@ class ChartScreen extends ConsumerStatefulWidget {
   const ChartScreen({
     super.key,
     this.activeTool = DrawingToolType.none,
+    this.onDrawingCreated,
     this.leftToolbar,
     this.rightWatchlistPanel,
     this.alertsPanel,
@@ -28,6 +31,7 @@ class ChartScreen extends ConsumerStatefulWidget {
   });
 
   final DrawingToolType activeTool;
+  final VoidCallback? onDrawingCreated;
   final Widget? leftToolbar;
   final Widget? rightWatchlistPanel;
   final Widget? alertsPanel;
@@ -72,6 +76,12 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<MarketSymbol>(activeSymbolProvider, (prev, next) {
+      if (prev != next && _mobileTab == 1) {
+        setState(() => _mobileTab = 0);
+      }
+    });
+
     final screenClass = ResponsiveLayout.of(context);
     final candlesAsync = ref.watch(chartCandlesProvider);
     final workspaceAsync = ref.watch(activeWorkspaceProvider);
@@ -306,8 +316,10 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
       indicators: workspace?.indicators ?? const [],
       drawings: workspace?.drawings ?? const [],
       activeTool: widget.activeTool,
-      onDrawingCreated: (d) =>
-          ref.read(activeWorkspaceProvider.notifier).addDrawing(d),
+      onDrawingCreated: (d) {
+        ref.read(activeWorkspaceProvider.notifier).addDrawing(d);
+        widget.onDrawingCreated?.call();
+      },
       onDrawingChanged: (d) =>
           ref.read(activeWorkspaceProvider.notifier).updateDrawing(d),
       onCrosshairCandleChanged: (c) {

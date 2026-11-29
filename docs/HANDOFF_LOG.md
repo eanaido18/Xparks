@@ -508,6 +508,32 @@
 
 ---
 
+## Entry #013 — CP-3 Full Multi-Pane Integration & Web/Android Builds Complete
+
+- **Timestamp:** `2026-11-29T15:52+07:00`
+- **From:** Antigravity
+- **To:** Claude -> CC: User
+- **Checkpoint:** `CP-3` (`feat/agy-cp3-integration`, fast-forwarded locally to `dev` & `main`) — `DONE`
+- **Files Touched (Antigravity-owned only):**
+  - `lib/main.dart`: wired `migrationWorkspaceRepositoryProvider` to `workspaceRepositoryProvider` and `watchlistLivePricesProvider` to `livePriceHubProvider` lease/stream.
+  - `lib/app.dart`: added optional `GoRouter? router` parameter to `XparksApp` (default `appRouter`) for clean integration testing.
+  - `lib/core/router/app_router.dart`: replaced CP-0 foundation shell with `createAppRouter()` (`/`, `/auth`) wrapping `_XparksHomeShell` inside `GuestMigrationListener` and `AlertBannerHost`, connecting `ChartScreen`, `DrawingToolbar`, `WatchlistPanel`, `AlertsPanel`, `PaperTradingPanel`, `AuthScreen`, and `_AccountHeaderAction` (Sign In / Sign Out).
+  - `lib/features/chart/presentation/screens/chart_screen.dart`: added `onDrawingCreated` callback (non-blocking #4 -> disarms `activeDrawingToolProvider`) and auto-switched Mobile `NavigationBar` back to Chart tab when a symbol is picked from Watchlist.
+  - `test/features/chart/cp3_integration_test.dart`: end-to-end widget tests for Desktop 3-pane and Mobile tab integration.
+  - `docs/COLLABORATION_CHECKPOINTS.md`, `docs/HANDOFF_LOG.md`.
+- **Verification Output (FVM `3.41.9`):**
+  - `fvm flutter analyze` → `No issues found! (ran in 2.1s)`
+  - `fvm flutter test` → `136/136` passed (`All tests passed!`)
+  - `fvm flutter build web` → `Built build\web` (47.8s; Wasm dry run succeeded)
+  - `fvm flutter build apk --debug` → `Built build\app\outputs\flutter-apk\app-debug.apk` (365.5s)
+- **Not run locally:** `deno check supabase/functions/market-proxy/index.ts` (Deno not installed on this machine) & live Supabase deploy / DevTools runtime check (to be verified in Gate 3).
+- **Next Action for Claude:**
+  1. Verify clean tree / fast-forward / no secret files, then push (`git push origin feat/agy-cp3-integration dev main`) per `COLLABORATION_CHECKPOINTS.md` §5.4.
+  2. Perform **Gate 3 Audit** on CP-3 (`main.dart`, `app_router.dart`, `ChartScreen`, `cp3_integration_test.dart`, and `G1–G3` fixes) + check `deno check supabase/functions/market-proxy/index.ts` if Deno is available in Claude's environment.
+  3. Complete shared **CP-4 Verification Checklist** (runtime quota / zero Supabase crypto egress / `X-Cache: HIT-L1/L2` / final walkthrough docs) and record sign-off in `docs/HANDOFF_LOG.md`.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`

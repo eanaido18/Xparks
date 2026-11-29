@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'core/constants/app_colors.dart';
 import 'core/router/app_router.dart';
 
 class XparksApp extends StatelessWidget {
-  const XparksApp({super.key});
+  const XparksApp({super.key, this.router});
+
+  final GoRouter? router;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +32,7 @@ class XparksApp extends StatelessWidget {
         ),
         dividerColor: AppColors.divider,
       ),
-      routerConfig: appRouter,
+      routerConfig: router ?? appRouter,
     );
   }
 }
