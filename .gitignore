@@ -1,0 +1,26 @@
+# FVM
+.fvm/flutter_sdk
+.fvm/versions
+
+# Flutter / Dart
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+
+# Secrets
+.env
+.env.*
+env/*.json
+!env/*.example.json
+
+# Supabase local
+supabase/.temp/
+supabase/.branches/
+
+# OS
+.DS_Store
+Thumbs.db
