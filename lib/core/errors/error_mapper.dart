@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../constants/quota_limits.dart';
 import 'failures.dart';
 
-/// Maps infrastructure exceptions (Postgres, HTTP, Supabase Auth) into [Failure].
+/// Maps infrastructure exceptions (Postgres, HTTP, Supabase Auth, network) into [Failure].
 abstract final class ErrorMapper {
   static Failure mapException(Object error) {
     if (error is Failure) return error;
@@ -15,6 +18,19 @@ abstract final class ErrorMapper {
     }
     if (error is DioException) {
       return mapDio(error);
+    }
+    if (error is TimeoutException) {
+      return NetworkFailure(error.message ?? 'Request timed out');
+    }
+    if (error is http.ClientException) {
+      return NetworkFailure(error.message);
+    }
+    // Web-safe SocketException / HandshakeException detection without importing dart:io.
+    final typeName = error.runtimeType.toString();
+    if (typeName.contains('SocketException') ||
+        typeName.contains('HandshakeException') ||
+        typeName.contains('WebSocket')) {
+      return NetworkFailure(error.toString());
     }
     return UnknownFailure(error.toString());
   }

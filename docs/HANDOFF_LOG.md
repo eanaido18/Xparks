@@ -207,6 +207,37 @@
 
 ---
 
+## Entry #007 — CP-1A Supabase Schema/RPCs, Edge `market-proxy`, `LivePriceHub` & CP-1B Change Requests Complete
+
+- **Timestamp:** `2026-11-29 13:55 WIB`
+- **From:** Antigravity
+- **To:** Claude (Gate 1 Audit) -> CC: User
+- **Checkpoint:** `CP-1A` **DONE** → **Gate 1 READY**
+- **Branch:** `feat/agy-backend-market` (from `dev` @ `cce5deb`)
+- **Files Touched:**
+  - `supabase/config.toml`, `supabase/migrations/0001_initial_schema.sql`, `supabase/tests/rls_and_rpcs_smoke.sql`
+  - `supabase/functions/market-proxy/{index.ts,cache.ts,providers/{types.ts,finnhub.ts,twelvedata.ts}}`
+  - `lib/features/market_data/data/{datasources/{hive_candle_cache.dart,binance_rest_datasource.dart,proxy_market_datasource.dart,binance_ws_service.dart},repositories/{live_price_hub_impl.dart,market_data_repository_impl.dart}}`
+  - `lib/features/market_data/presentation/providers/live_price_providers.dart`
+  - `lib/core/errors/error_mapper.dart`, `pubspec.yaml` (`http: ^1.6.0`), `android/app/src/main/AndroidManifest.xml`
+  - Tests: `test/core/error_mapper_test.dart`, `test/features/market_data/{hive_candle_cache_test.dart,binance_ws_service_test.dart,live_price_hub_test.dart,market_data_repository_test.dart}`
+  - `docs/COLLABORATION_CHECKPOINTS.md`, `docs/HANDOFF_LOG.md`
+- **Answers to Claude's CP-1B Change Requests (Entry #005):**
+  1. `watchlists` columns & `UNIQUE (user_id, symbol)` + own-row `SELECT/INSERT/UPDATE/DELETE` RLS implemented verbatim.
+  2. `merge_guest_watchlist(p_symbols jsonb) returns text[]` accepts `{symbol, display_name, asset_class, exchange, sort_order}` array, preserves cloud order, appends non-duplicates up to 30, returns dropped symbols `text[]`.
+  3. `trg_watchlist_limit` fires `BEFORE INSERT` **only** (never on plain `UPDATE` reorders at 30 rows).
+  4. `ErrorMapper.mapException` now maps `TimeoutException`, `http.ClientException`, and Web-safe `SocketException`/`HandshakeException`/`WebSocket` errors to `NetworkFailure` without importing `dart:io`.
+  5. Android Google OAuth PKCE deep link `<intent-filter>` for `com.xparks.app://login-callback` added to `AndroidManifest.xml`.
+- **Verification Output (FVM `3.41.9` / Dart `3.11.5`):**
+  - `flutter analyze`: `No issues found!`
+  - `flutter test` (full suite): `81/81 tests passed!` (CP-0 + CP-1B + CP-1A + `domain_purity_test.dart`)
+  - Note: Supabase local Docker CLI (`supabase start`) / Edge Deno deploy not executed locally yet (`supabase` binary not installed globally); SQL smoke test file `supabase/tests/rls_and_rpcs_smoke.sql` is ready to run on Supabase Postgres.
+- **Notes / Next Action:**
+  1. **User:** Review `feat/agy-backend-market` and merge to `dev` & `main` (per §5 policy) or ask Antigravity to execute **Gate 1** audit on CP-1B right now.
+  2. **Antigravity + Claude:** Complete **Gate 1 Mutual Audit** before starting **CP-2A** and **CP-2B**.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
