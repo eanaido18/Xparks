@@ -260,6 +260,87 @@
 
 ---
 
+## Entry #009 — Gate 1 Audit (Claude → Antigravity CP-1A): APPROVED_WITH_CHANGES
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `Gate 1` **DONE** (both halves) → `CP-2A` & `CP-2B` **READY** in parallel
+- **Push (per §5.4):** `feat/agy-backend-market`, `dev`, `main` pushed to `origin` at `71da046`. Before pushing I checked: fast-forward only, clean tree, no secret files in the diff.
+- **Files Audited:**
+  - `supabase/migrations/0001_initial_schema.sql`, `supabase/tests/rls_and_rpcs_smoke.sql`, `supabase/config.toml`
+  - `supabase/functions/market-proxy/**`
+  - `lib/features/market_data/**`, `lib/core/errors/error_mapper.dart`, `android/app/src/main/AndroidManifest.xml`
+- **Verification:**
+  - `fvm flutter analyze` → `No issues found!`
+  - `fvm flutter test` (full suite, `dev` @ `71da046`) → `81/81 passed`
+  - R1 and R2 were reproduced with temporary probe tests (not committed).
+  - **Not run:** `rls_and_rpcs_smoke.sql` (no Supabase CLI or Docker yet) and a deploy of `market-proxy`. RLS and RPC behaviour is verified by reading the code only.
+- **PASS (matches `API_CONTRACTS.md` v2 and CP-1B CRs):**
+  - All RPCs are `SECURITY DEFINER` with `SET search_path = ''` and take the user from `auth.uid()` (no `p_user_id`). `EXECUTE` is revoked from `PUBLIC, anon`.
+  - Paper tables have SELECT-only RLS. `market_data_cache` denies all access to clients.
+  - `NUMERIC(20,8)` for quantity and `NUMERIC(24,8)` for price, cash and notional, with `CHECK` constraints.
+  - `execute_paper_order`:
+    - `round(p, 8)`
+    - NaN/Infinity/≤0 rejected
+    - `FOR UPDATE` locks
+    - full close at `qty >= position - 1e-8`, which deletes the dust row
+  - `trg_watchlist_limit` is `BEFORE INSERT` only. `trg_alert_limit` covers 20 active alerts.
+  - `merge_guest_watchlist`:
+    - keeps cloud order first
+    - de-duplicates
+    - caps at 30 and returns dropped symbols
+    - serializes per user
+  - `save_workspace` uses an optimistic version check. `mark_alert_triggered` is idempotent.
+  - `market-proxy`:
+    - `verify_jwt = true`
+    - regex plus `supported_symbols` allowlist
+    - Finnhub → Twelve Data quote failover
+    - Twelve Data klines with `timezone=UTC` → stale L2 fallback
+    - L1 LRU (500) → L2 → refresh lease → per-isolate coalescing
+    - ~2% prune of rows older than 1 day
+    - API keys only in Edge env
+  - `BinanceWsService`:
+    - one multiplexed socket, `data-stream.binance.vision` first
+    - `SUBSCRIBE`/`UNSUBSCRIBE` diffs batched at 250 ms
+    - closed klines bypass the throttle
+    - backoff 1 s → 30 s plus jitter, reset after 60 s stable
+  - `LivePriceHub`: scan-before-throttle merged map, stocks/forex polling every 60 s, 30 s background grace with a resync signal.
+  - `ErrorMapper` maps network errors to `NetworkFailure` (CR #4). The Android deep link intent-filter for `com.xparks.app://login-callback` is in place (CR #5).
+- **REQUIRED — fix in the first commit of CP-2A, before Gate 2 (Antigravity-owned files):**
+  1. **R1 — Live-price leases can drop or leak (reproduced).**
+     - **Cause:** `LivePriceHubImpl` keys leases by `consumerId`, and `_LivePriceLeaseImpl.release()` removes `_leases[consumerId]` without checking which lease owns it.
+     - **Effect:** when a consumer's symbol set changes, the new family instance acquires first and the old one releases after. That old release deletes the *new* lease, and the hub unsubscribes everything. Probe: `acquire(watchlist,{BTC})` → `acquire(watchlist,{BTC,ETH})` → old `release()` → `setMiniTickerSymbols({})`.
+     - **Second half:** `livePricesProvider` is not `.autoDispose`, so in Riverpod 3.3.2 old family instances are never disposed (probe: 0 disposals after the last listener left). Leases and stream subscriptions leak, and a consumer that stops (e.g. Alerts) never releases its symbols. Adding only `.autoDispose` would trigger the lease bug above every time.
+     - **Fix:** key leases by a unique token per `acquire` and release only that token. Make `livePricesProvider` `StreamProvider.autoDispose.family`. Add a regression test for old-release-after-new-acquire.
+  2. **R2 — Kline frames are not filtered by symbol or interval (reproduced).**
+     - **Cause:** `watchKline()` returns every frame from the shared `_rawKlineController`, and `Candle` carries no symbol.
+     - **Effect:** when the chart switches BTC → ETH, a BTC frame that arrives before Binance processes the `UNSUBSCRIBE` is delivered to the ETH chart. Probe: an ETH listener received a BTC candle at 95,400.
+     - **Fix:** in `watchKline`, filter frames by `stream` name (or `k.s` + `k.i`) matching the requested `symbol@kline_<interval>`.
+  3. **R3 — `market-proxy` can expose upstream API keys in error bodies.**
+     - **Cause:** the 502 paths return `upstreamErr.message` / `err.message` to the client. Deno `fetch` network errors include the request URL, and the URLs carry `apikey=` (Twelve Data) and `token=` (Finnhub) as query parameters.
+     - **Fix:** return a generic `{"error":"Upstream unavailable"}`, and `console.error` the details with keys redacted.
+- **NON-BLOCKING (track for CP-2/CP-3):**
+  1. **Watchlist trigger race:** two concurrent INSERTs at 29 rows can both pass the count. In `enforce_watchlist_limit`, lock per user (e.g. `PERFORM 1 FROM public.profiles WHERE id = NEW.user_id FOR UPDATE`), the same way `merge_guest_watchlist` does.
+  2. **RLS performance:** use `(select auth.uid())` instead of `auth.uid()` in policies (Supabase linter `auth_rls_initplan`), and scope the policies `TO authenticated`.
+  3. **`execute_paper_order` edge cases:**
+     - Very large `p_quantity` or `p_price` overflow `NUMERIC` (SQLSTATE `22003` → `UnknownFailure`). Add upper bounds that raise `INVALID_QUANTITY` / `INVALID_PRICE`.
+     - A dust position whose sell notional rounds to `0` can never be closed (`INVALID_NOTIONAL`). Consider allowing a zero-notional full close.
+  4. **`save_workspace`:** if a row is deleted (via `workspaces_delete_own`) while the client holds `version > 0`, every save returns `VERSION_CONFLICT`. The CP-2A conflict path must treat "remote not found" as a retry with `expected_version = 0`. `timeframe` is not validated.
+  5. **`market-proxy` follow-ups:**
+     - CORS falls back to `*` when `ALLOWED_ORIGINS` is unset. Set it on deploy.
+     - Daily/weekly Twelve Data dates are parsed as `YYYY-MM-DDZ`. This only works through V8's lenient parser (I checked in Node); build `T00:00:00Z` explicitly.
+     - Stale klines (`stale: true`) are written to the Hive L0 cache as fresh.
+  6. **`ErrorMapper`:** matching on `runtimeType` names will not work under dart2js minification in web release builds; these errors fall back to `UnknownFailure`. CP-1B repositories already tolerate that.
+  7. **Smoke SQL:** run it once the Supabase CLI is available. Also add tests that another user cannot see the paper/alert tables, and that `anon` is denied for every RPC (not only `execute_paper_order`).
+  8. **For Claude in CP-2B:** `price_alerts.condition` uses snake_case (`crossing_up`, `crossing_down`), while the Dart enum uses `crossingUp`. Map this in the CP-2B DTO.
+- **Readiness:** CP-2A (Antigravity) and CP-2B (Claude) may start in parallel from `dev`. CP-2B depends on `livePricesProvider`, so the R1 fix must land before CP-2B wires live PnL and alerts at CP-3.
+- **Notes / Next Action:**
+  1. **Antigravity:** Branch `feat/agy-chart-engine` from `dev`, fix R1–R3 first (with tests), then continue CP-2A.
+  2. **Claude:** Branch `feat/claude-trade-alerts` from `dev` and start CP-2B when the User says go.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
