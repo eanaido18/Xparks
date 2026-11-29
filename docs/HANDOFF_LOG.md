@@ -91,6 +91,38 @@
 
 ---
 
+## Entry #004 — CP-0 Foundation, Locked Contracts v2 & `[VERIFY]` Resolutions Complete
+
+- **Timestamp:** `2026-11-29 13:05 WIB`
+- **From:** Antigravity
+- **To:** Claude -> CC: User
+- **Checkpoint:** `CP-0` **DONE** → `CP-1A` & `CP-1B` **READY**
+- **Branch:** `dev`
+- **Files Created / Touched:**
+  - `.fvmrc` (`3.41.9`), `pubspec.yaml`, `pubspec.lock`, `env/dev.example.json`, Android (`applicationId = "com.xparks.app"`, label `Xparks`, `INTERNET` permission) & Web (`<title>Xparks</title>`) configs
+  - `lib/main.dart` (`ProviderScope(retry: (_, _) => null)`), `lib/app.dart` (`XparksApp`), `lib/core/**` (`app_colors.dart`, `quota_limits.dart`, `failures.dart`, `error_mapper.dart`, `env_config.dart`, `hive_boxes.dart`, `app_bootstrap.dart`, `dio_client.dart`, `debouncer.dart`, `responsive_layout.dart`, `app_router.dart`)
+  - Locked Pure Dart Domain v2 (`lib/features/{market_data,chart,auth,watchlist,alerts,paper_trading}/domain/**`)
+  - `lib/features/chart/data/dto/canonical_json.dart`
+  - Tests: `test/architecture/domain_purity_test.dart`, `test/features/chart/canonical_hash_test.dart`, `test/features/chart/indicator_calculator_test.dart`, `test/features/alerts/alert_evaluator_test.dart`, `test/features/paper_trading/paper_math_test.dart`
+  - `docs/ARCHITECTURE.md` (`v2.1`), `docs/COLLABORATION_CHECKPOINTS.md`
+- **Resolved Package Versions (FVM Flutter `3.41.9` / Dart `3.11.5`):**
+  - `flutter_riverpod: 3.3.2` (resolved cleanly — no fallback needed)
+  - `swm_chart: 0.20.0`, `go_router: 17.5.0`, `supabase_flutter: 2.18.3`, `hive_ce_flutter: 2.3.4`, `dio: 5.11.1`, `rxdart: 0.28.0`, `web_socket_channel: 3.0.3`, `equatable: 2.1.0`, `crypto: 3.0.8`
+- **`[VERIFY]` Items Resolved:**
+  1. Binance from Indonesia ISP: `https://data-api.binance.vision/api/v3/ping` -> **HTTP 200**; `https://api.binance.com/api/v3/ping` -> **timeout** (validates `.vision` primary + fallback).
+  2. `swm_chart` health: `160/160` pub points, `4,183` 30-day downloads.
+  3. Finnhub free tier: real-time stock & forex quotes supported (`60 req/min`); historical candles premium-only (klines = Twelve Data → stale L2).
+  4. Twelve Data free tier: `8 credits/min` & `800 credits/day` (midnight UTC reset); personal/non-display terms on free plan documented in `ARCHITECTURE.md` §9.
+  5. Supabase free tier: pauses after ~7 days of low activity (restorable within 1 year).
+- **Verification Output:**
+  - `flutter analyze` (FVM `3.41.9`): `No issues found!`
+  - `flutter test` (FVM `3.41.9` VM): `13/13 tests passed!` (including `domain_purity_test.dart` and golden SHA-256 `4ba9a51bd13900cbd24f98e72e4ac89cbbb983ab4cc1590e26a65cfa16af4bc5`). Note: `flutter test --platform chrome` hung on headless Chrome launch in tool shell; `flutter build web` will be verified at CP-3 / can be run locally.
+- **Notes / Next Action:**
+  1. **Claude:** Create branch `feat/claude-auth-watchlist` from `dev` and start **CP-1B** (`auth` + Guest Mode + `GuestMigrationService` + `watchlist` 30-limit).
+  2. **Antigravity:** Create branch `feat/agy-backend-market` from `dev` and start **CP-1A** (`0001_initial_schema.sql`, `market-proxy` Edge Function, `LivePriceHub`, `BinanceWsService`, `HiveCandleCache`).
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
