@@ -4,7 +4,7 @@
 > **Target Platforms:** Flutter Web & Flutter Android (Single Codebase, Clean Architecture `feature-first`)  
 > **Operating Cost Target:** **$0/month for MVP** (Supabase Free Tier + Public APIs + Client-Side Offloading)  
 > **SDK Policy:** **FVM Only (`3.41.9` / Dart `3.11.5`)** — NEVER upgrade global Flutter SDK.  
-> **Document Status:** `v2` — Gate Pre-0 **APPROVED_WITH_CHANGES**, amendments applied (`HANDOFF_LOG.md` Entry #003). Ready for CP-0 pending User confirmation.
+> **Document Status:** `v2.1` — Gate Pre-0 **APPROVED_WITH_CHANGES** + CP-0 Foundation executed on `dev` (`HANDOFF_LOG.md` Entry #004).
 
 ---
 
@@ -22,11 +22,11 @@
    - **Edge L1 Cache (Deno Isolate RAM):** Sub-5ms response inside `market-proxy` (LRU cap 500 keys).
    - **Edge L2 Cache (PostgreSQL `market_data_cache`):** Survives Deno cold starts.
    - **In-Flight Request Coalescing:** concurrent requests for `AAPL:1D` during a cache miss trigger **1 upstream call per warm isolate**. Across isolates, a PG lease (`market_data_cache.refreshing_until`) lets only one isolate refresh a key; the others serve stale L2.
-   - **Dual-Provider Failover (Twelve Data + Finnhub):** quotes fail over Finnhub ↔ Twelve Data on HTTP `429` / `5xx`. Klines fail over Twelve Data → **stale L2 cache** (Finnhub candles are premium-only [VERIFY]).
+   - **Dual-Provider Failover (Twelve Data + Finnhub):** quotes fail over Finnhub ↔ Twelve Data on HTTP `429` / `5xx`. Klines fail over Twelve Data → **stale L2 cache** (verified: Finnhub `/stock/candle` & `/forex/candle` are premium-only).
    - **Bounded Key Space:** `market-proxy` serves only symbols in `supported_symbols` and the interval enum, so worst-case upstream calls = `|symbols| × |intervals| / TTL`, independent of request volume or abuse.
-5. **Single Live-Price Source:** every live price in the app (Watchlist, Paper Trading, Alerts, chart header) comes from one ref-counted `LivePriceHub` exposed as `livePricesProvider` (see `API_CONTRACTS.md` §2.1, §5).
 4. **Decoupled Data Layer (Repository Pattern):**
    - UI and Domain layers depend strictly on abstract repositories (`MarketDataRepository`, `WorkspaceRepository`, `AuthRepository`, etc.). Upgrading from free-tier APIs to Polygon/Bloomberg/Binance VIP later requires swapping only `data/datasources/` implementations.
+5. **Single Live-Price Source:** every live price in the app (Watchlist, Paper Trading, Alerts, chart header) comes from one ref-counted `LivePriceHub` exposed as `livePricesProvider` (see `API_CONTRACTS.md` §2.1, §5).
 
 ---
 
@@ -43,7 +43,7 @@ All CLI commands MUST invoke `fvm flutter ...` or `fvm dart ...` (`.fvmrc` pinne
 | Package | Locked Constraint | Reason / Verification |
 | :--- | :--- | :--- |
 | `swm_chart` | `>=0.20.0 <0.21.0` | `0.21.0` requires Dart `3.13.0` / Flutter `>=3.47.0`; `0.20.0` targets Dart `^3.8.0` / Flutter `>=3.32.0`. |
-| `flutter_riverpod` | `^3.3.2` *(fallback `^2.6.1` only if resolution fails)* | Gate Pre-0 decision. `3.4.1+` requires Dart `^3.12.0`. No codegen, no `legacy.dart` imports, `ProviderScope(retry: (_, __) => null)`. [VERIFY with `fvm flutter pub get`] |
+| `flutter_riverpod` | `>=3.3.2 <3.4.0` | Verified resolved `3.3.2` on FVM `3.41.9` / Dart `3.11.5`. No codegen, no `legacy.dart` imports, `ProviderScope(retry: (_, __) => null)`. |
 | `go_router` | `^17.5.0` | `18.x` requires Flutter `>=3.44.0`; `17.5.0` targets Dart `^3.10.0` / Flutter `>=3.38.0`. |
 | `supabase_flutter` | `^2.18.3` | Stable release targeting Dart `>=3.9.0 <4.0.0` / Flutter `>=3.35.0`. |
 | `hive_ce_flutter` | `>=2.3.4 <2.4.0` | `2.4.0+` requires Flutter `>=3.44.0`; `hive_flutter: ^1.1.0` is legacy (`<3.0.0`). |
@@ -142,7 +142,7 @@ sequenceDiagram
 | **Database Storage** | `500 MB` | All drawings & indicators per `(user_id, symbol)` stored in **1 `JSONB` row** (~5–15 KB/row, hard constraint `<= 256 KB`). Zero historical candles stored in PG (client Hive only). Expired `market_data_cache` rows pruned automatically. | ~45–80 MB | **> 84% free** |
 | **Database Egress** | `2 GB / month` | 100% Crypto data (Binance REST + WS) bypasses Supabase completely (**0 bytes** egress). Cloud sync sends only changed JSONB deltas. | ~150–300 MB / mo | **> 85% free** |
 | **Edge Invocations** | `500,000 / month` | Invoked ONLY for Stocks & Forex (`market-proxy`): chart klines + `LivePriceHub` quote polling every `60s` for stocks/forex in watchlist ∪ positions ∪ active alerts. Client Hive TTL cache eliminates ~80% repeat kline calls. | ~60,000–150,000 / mo *(quote polling is the variable term: ~60 calls/hour per open session with ≥1 stock/forex symbol)* | **> 70% free** |
-| **Twelve Data** | `8 req/min` **and ~800 credits/day** [VERIFY] | Daily cap is the binding constraint. Klines only (quotes go to Finnhub first). L1 + L2 cache + refresh lease + allowlist bound total calls; exhaustion → stale L2. | Bounded by `|supported_symbols| × |intervals| / TTL` | **Protected (stale fallback)** |
+| **Twelve Data** | `8 req/min` **and `800 credits/day`** *(verified)* | Daily cap (midnight UTC reset) is the binding constraint. Klines only (quotes go to Finnhub first). L1 + L2 cache + refresh lease + allowlist bound total calls; exhaustion → stale L2. | Bounded by `|supported_symbols| × |intervals| / TTL` | **Protected (stale fallback)** |
 | **Finnhub** | `60 req/min` | Quotes only. L2 `60s` TTL means ≤ 1 call/min per allowlisted symbol. | ≤ `|supported_symbols|` / min | **Protected** |
 
 ---
@@ -225,9 +225,7 @@ d:\KEVIN\APPS\CUANKAN\
 
 ## 6. Database Schema Draft (`0001_initial_schema.sql`)
 
-Key zero-cost & integrity guarantees to be created in CP-1A:
-- **`profiles`**: 1:1 with `auth.users`, stores preferences JSONB.
-Full RPC/trigger contract: `API_CONTRACTS.md` §3.3. Summary:
+Key zero-cost & integrity guarantees to be created in CP-1A. Full RPC/trigger contract: `API_CONTRACTS.md` §3.3. Summary:
 - **RPC baseline:** every function is `SECURITY DEFINER`, `SET search_path = ''` with fully qualified names, user from `auth.uid()` only, `EXECUTE` revoked from `PUBLIC, anon` and granted to `authenticated`.
 - **`profiles`**: 1:1 with `auth.users`, stores preferences JSONB.
 - **`chart_workspaces`**: 1 row per `(user_id, symbol)`, compact `drawings` + `indicators` JSONB, `payload_hash`, optimistic `version`; `CHECK` ≤ 256 KB on **both** JSONB columns. Writes only via `save_workspace(...)` (conditional on `version`).
@@ -242,8 +240,8 @@ Full RPC/trigger contract: `API_CONTRACTS.md` §3.3. Summary:
 ## 7. Dual-Provider Edge Function Design (`market-proxy`)
 
 Routing & Failover Policy for Stocks & Forex:
-1. **`type=quote`:** Prefer **Finnhub** (`60 req/min`); fail over to **Twelve Data** on HTTP `429`/`5xx` or unknown symbol; then stale L2 (`X-Cache: STALE`). [VERIFY Finnhub free-tier forex quote coverage]
-2. **`type=klines`:** **Twelve Data** `time_series` with `timezone=UTC`; on `429`/`5xx`/daily-credit exhaustion serve **stale L2** (`stale: true`). Finnhub candles are not used (premium-only [VERIFY]).
+1. **`type=quote`:** Prefer **Finnhub** (`60 req/min`, verified stock & forex quotes supported on free tier); fail over to **Twelve Data** on HTTP `429`/`5xx` or unknown symbol; then stale L2 (`X-Cache: STALE`).
+2. **`type=klines`:** **Twelve Data** `time_series` with `timezone=UTC`; on `429`/`5xx`/daily-credit exhaustion serve **stale L2** (`stale: true`). Finnhub candles are not used (verified premium-only).
 3. **Cache Priority:** `L1 Isolate RAM` -> `L2 PostgreSQL market_data_cache` -> refresh lease (`refreshing_until`) -> `In-Flight Coalesced Upstream Fetch` (per isolate) -> stale L2.
 4. **TTL:** `60s` for `quote` and intraday klines (`1m`–`4H`); `3600s` for `1D` and `1W`.
 5. **Symbol Mapping:** canonical symbols only from Flutter (`AAPL`, `EUR/USD`); provider formats mapped strictly inside `providers/*.ts`.
@@ -253,7 +251,7 @@ Routing & Failover Policy for Stocks & Forex:
 
 ## 7A. Live Prices & Binance WebSocket Rules (`LivePriceHub`, Owner: Antigravity)
 
-1. **One multiplexed socket** to `data-stream.binance.vision` (fallback `stream.binance.com:9443`) [VERIFY reachability from Indonesian ISPs; handle HTTP `451`]. REST: `data-api.binance.vision` → `api.binance.com`.
+1. **One multiplexed socket** to `data-stream.binance.vision` (fallback `stream.binance.com:9443`). Verified from Indonesia host: `data-api.binance.vision` returned **HTTP 200** while `api.binance.com` timed out; keep fallback + HTTP `451` handling. REST: `data-api.binance.vision` → `api.binance.com`.
 2. **Subscription set** = union of all active `LivePriceLease`s (watchlist ∪ open positions ∪ active-alert symbols ∪ active chart symbol) + the active kline stream. Changes go through `SUBSCRIBE`/`UNSUBSCRIBE` control frames, batched, ≤ 5 control messages/sec. Never reconnect just to change symbols.
 3. **Throttle correctly:** `scan` individual `miniTicker` events into `Map<symbol, TickerTick>` first, then `throttleTime(100ms, leading: true, trailing: true)` on the map. Closed klines (`k.x == true`) bypass the throttle.
 4. **Reconnect:** exponential backoff + jitter `1s → 30s`, reset only after 60s stable; expect the ~24h forced disconnect.
@@ -297,9 +295,9 @@ Routing & Failover Policy for Stocks & Forex:
 
 | Risk | Mitigation / Status |
 | :--- | :--- |
-| Supabase Free projects pause after ~7 days of inactivity [VERIFY] | Document for MVP; if needed, add an external weekly keep-alive ping before public launch. |
-| Twelve Data / Finnhub free-plan terms may restrict redistribution or display to third parties [VERIFY] | Check ToS before public release; repository pattern allows swapping providers. |
-| `swm_chart` maintenance health (single maintainer?) [VERIFY pub points, last release] | Kept behind `SwmChartCanvas` boundary so it can be swapped. |
+| Supabase Free projects pause after ~7 days of inactivity *(verified)* | Data preserved & restorable within 1 year; document for MVP, add weekly keep-alive DB query if needed before public launch. |
+| Twelve Data / Finnhub free-plan terms restrict redistribution/external display *(verified)* | Both free tiers are personal/evaluation-only; upgrade to commercial plans before public commercial launch. Repository pattern keeps provider swap isolated. |
+| `swm_chart` maintenance health *(verified)* | `160/160` pub points, `4,183` 30-day downloads, `0.20.0` active. Kept behind `SwmChartCanvas` boundary so it can be swapped. |
 | Lightweight Charts is Apache-2.0 with an attribution requirement | If `swm_chart` is a port, ship the attribution notice in the app's About/Licenses screen. |
 | Client-supplied paper-trade price can be spoofed | Accepted for MVP (only affects own simulated account, no leaderboard). Server-sourced price required before any leaderboard. |
 | Drawing deleted on one device may reappear after a conflict merge | Accepted for MVP (no tombstones). |

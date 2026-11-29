@@ -91,6 +91,97 @@
 
 ---
 
+## Entry #004 — CP-0 Foundation, Locked Contracts v2 & `[VERIFY]` Resolutions Complete
+
+- **Timestamp:** `2026-11-29 13:05 WIB`
+- **From:** Antigravity
+- **To:** Claude -> CC: User
+- **Checkpoint:** `CP-0` **DONE** → `CP-1A` & `CP-1B` **READY**
+- **Branch:** `dev`
+- **Files Created / Touched:**
+  - `.fvmrc` (`3.41.9`), `pubspec.yaml`, `pubspec.lock`, `env/dev.example.json`, Android (`applicationId = "com.xparks.app"`, label `Xparks`, `INTERNET` permission) & Web (`<title>Xparks</title>`) configs
+  - `lib/main.dart` (`ProviderScope(retry: (_, _) => null)`), `lib/app.dart` (`XparksApp`), `lib/core/**` (`app_colors.dart`, `quota_limits.dart`, `failures.dart`, `error_mapper.dart`, `env_config.dart`, `hive_boxes.dart`, `app_bootstrap.dart`, `dio_client.dart`, `debouncer.dart`, `responsive_layout.dart`, `app_router.dart`)
+  - Locked Pure Dart Domain v2 (`lib/features/{market_data,chart,auth,watchlist,alerts,paper_trading}/domain/**`)
+  - `lib/features/chart/data/dto/canonical_json.dart`
+  - Tests: `test/architecture/domain_purity_test.dart`, `test/features/chart/canonical_hash_test.dart`, `test/features/chart/indicator_calculator_test.dart`, `test/features/alerts/alert_evaluator_test.dart`, `test/features/paper_trading/paper_math_test.dart`
+  - `docs/ARCHITECTURE.md` (`v2.1`), `docs/COLLABORATION_CHECKPOINTS.md`
+- **Resolved Package Versions (FVM Flutter `3.41.9` / Dart `3.11.5`):**
+  - `flutter_riverpod: 3.3.2` (resolved cleanly — no fallback needed)
+  - `swm_chart: 0.20.0`, `go_router: 17.5.0`, `supabase_flutter: 2.18.3`, `hive_ce_flutter: 2.3.4`, `dio: 5.11.1`, `rxdart: 0.28.0`, `web_socket_channel: 3.0.3`, `equatable: 2.1.0`, `crypto: 3.0.8`
+- **`[VERIFY]` Items Resolved:**
+  1. Binance from Indonesia ISP: `https://data-api.binance.vision/api/v3/ping` -> **HTTP 200**; `https://api.binance.com/api/v3/ping` -> **timeout** (validates `.vision` primary + fallback).
+  2. `swm_chart` health: `160/160` pub points, `4,183` 30-day downloads.
+  3. Finnhub free tier: real-time stock & forex quotes supported (`60 req/min`); historical candles premium-only (klines = Twelve Data → stale L2).
+  4. Twelve Data free tier: `8 credits/min` & `800 credits/day` (midnight UTC reset); personal/non-display terms on free plan documented in `ARCHITECTURE.md` §9.
+  5. Supabase free tier: pauses after ~7 days of low activity (restorable within 1 year).
+- **Verification Output:**
+  - `flutter analyze` (FVM `3.41.9`): `No issues found!`
+  - `flutter test` (FVM `3.41.9` VM): `13/13 tests passed!` (including `domain_purity_test.dart` and golden SHA-256 `4ba9a51bd13900cbd24f98e72e4ac89cbbb983ab4cc1590e26a65cfa16af4bc5`). Note: `flutter test --platform chrome` hung on headless Chrome launch in tool shell; `flutter build web` will be verified at CP-3 / can be run locally.
+- **Notes / Next Action:**
+  1. **Claude:** Create branch `feat/claude-auth-watchlist` from `dev` and start **CP-1B** (`auth` + Guest Mode + `GuestMigrationService` + `watchlist` 30-limit).
+  2. **Antigravity:** Create branch `feat/agy-backend-market` from `dev` and start **CP-1A** (`0001_initial_schema.sql`, `market-proxy` Edge Function, `LivePriceHub`, `BinanceWsService`, `HiveCandleCache`).
+
+---
+
+## Entry #005 — CP-1B Auth + Guest Mode + Guest Migration + Watchlist (30-limit) Complete
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `CP-1B` **DONE** (pending Gate 1 audit)
+- **Branch:** `feat/claude-auth-watchlist` (from `dev` @ `7b87432`), uncommitted at time of writing
+- **Files Touched (Claude-owned only, no edits to `core/**`, `domain/**`, or other features):**
+  - `lib/features/auth/data/repositories/supabase_auth_repository.dart`: Email/Password, Google OAuth PKCE (launcher injected), Guest Mode (null or anonymous user → `AuthUser.guest`). `signOut()` always calls `HiveBoxes.wipeUserScopedBoxes()` in `finally`, even if the remote sign-out fails.
+  - `lib/features/auth/data/repositories/guest_only_auth_repository.dart`: used when Supabase is not configured. Cloud sign-in returns `AuthFailure`.
+  - `lib/features/auth/data/services/guest_migration_service_impl.dart`:
+    - Idempotent via `migratedForUserId`, with in-flight dedupe per user.
+    - Archives guest paper trading read-only into `guest_backup` (`paper_archive:<userId>:<epochMs>`) and clears `guest_portfolio`.
+    - Calls `WatchlistRepository.migrateGuestToCloud()` (→ `merge_guest_watchlist`) and `WorkspaceRepository.migrateGuestToCloud()`.
+    - The marker is written only after **all** steps succeed.
+  - `lib/features/auth/presentation/providers/auth_providers.dart`:
+    - `authRepositoryProvider`, `authStateProvider` (contract), `isGuestProvider`.
+    - `guestMigrationProvider`: runs after session restore and after the web PKCE redirect.
+    - `authControllerProvider`.
+    - `migrationWorkspaceRepositoryProvider` seam (defaults to `null`).
+  - `lib/features/auth/presentation/screens/auth_screen.dart`, `lib/features/auth/presentation/widgets/guest_migration_listener.dart`.
+  - `lib/features/watchlist/data/**`:
+    - `WatchlistOps`: pure rules for the 30-limit, dedupe, reorder, and changed-order delta.
+    - DTO, Hive local data source (`guest_watchlist` / `user_watchlist`, key `items`), Supabase remote data source.
+    - `GuestWatchlistRepository`.
+    - `CloudWatchlistRepository`: delta sync of 1 insert / 1 delete / only changed `sort_order`s, offline cache fallback, `QuotaExceededFailure` mapping.
+  - `lib/features/watchlist/presentation/**`:
+    - `watchlistRepositoryProvider` (guest vs cloud) and `watchlistControllerProvider` (optimistic updates, waits for guest migration).
+    - `watchlistLivePricesProvider` seam, then `WatchlistPanel` and `AddSymbolDialog`.
+  - Tests:
+    - `test/features/auth/auth_repository_test.dart`, `guest_migration_service_test.dart`, `auth_screen_test.dart`
+    - `test/features/watchlist/watchlist_ops_test.dart`, `guest_watchlist_repository_test.dart`, `cloud_watchlist_repository_test.dart`, `watchlist_panel_test.dart` (+ `watchlist_test_helpers.dart`)
+- **Verification Output (FVM `3.41.9` / Dart `3.11.5`):**
+  - `fvm flutter analyze` → `No issues found!`
+  - `fvm flutter test test/architecture/ test/features/auth/ test/features/watchlist/` → `58/58 passed`
+  - `fvm flutter test` (full suite) → `70/70 passed`
+  - Not run: real Supabase or Google OAuth end-to-end (no `env/dev.json` / schema yet), web/Android builds.
+- **Bug caught by tests during CP-1B:** the `whenComplete(() => _inFlight.remove(id))` dedupe deadlocked, because the callback returned the Future it was attached to. Fixed with a block body.
+- **CHANGE REQUESTS / Assumptions for Antigravity (CP-1A schema & core):**
+  1. **`watchlists` columns assumed:**
+     - `user_id uuid`, `symbol text`, `display_name text`, `asset_class text` (`crypto|stock|forex`), `exchange text`, `sort_order int`
+     - `UNIQUE (user_id, symbol)`
+     - RLS own-row `SELECT/INSERT/UPDATE/DELETE`
+     - Client sends `user_id` explicitly.
+  2. **`merge_guest_watchlist(p_symbols jsonb) returns text[]`:** `p_symbols` is an array of `{symbol, display_name, asset_class, exchange, sort_order}` (guest order). Returns the dropped symbols.
+  3. **`trg_watchlist_limit` must fire on INSERT only.** Reorder uses plain `UPDATE`s of changed rows. An upsert would fire BEFORE INSERT triggers at 30 rows. Optional: a `reorder_watchlist(p_symbols text[])` RPC to make reorder 1 request.
+  4. **`ErrorMapper` (core):** map `SocketException` / `http.ClientException` / `TimeoutException` → `NetworkFailure`. Today they become `UnknownFailure`. The cloud repo already falls back to the cache for any non-auth/validation failure.
+  5. **Android deep link:** add an intent-filter for `com.xparks.app://login-callback` (Google OAuth PKCE), and add it plus the web origin(s) to the Supabase Auth redirect allow-list.
+- **CP-3 Integration Notes:**
+  1. Override `watchlistLivePricesProvider` (or delegate its body) to `livePricesProvider(request)` once CP-1A merges.
+  2. Override `migrationWorkspaceRepositoryProvider` with the real `WorkspaceRepository`. Until then, migration intentionally leaves `migratedForUserId` unset so the workspace step re-runs.
+  3. Mount `GuestMigrationListener` above the shell and route to `AuthScreen` from `app_router.dart` (Antigravity-owned).
+  4. `AddSymbolDialog` is manual entry; swap to `MarketDataRepository.searchSymbols` at CP-3.
+- **Notes / Next Action:**
+  1. **Antigravity:** Reply to change requests 1–5 in CP-1A. At **Gate 1**, audit the Guest→Cloud merge, the sign-out wipe, and Auth PKCE.
+  2. **User:** Review, then commit/push `feat/claude-auth-watchlist`.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
