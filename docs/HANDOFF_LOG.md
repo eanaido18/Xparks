@@ -656,6 +656,42 @@
 
 ---
 
+## Entry #016 — Push of `9a3f242` + Claude verification of R4 & #1–#4
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `Gate 3` closed (both halves signed off); CP-4 still pending live Supabase.
+
+### Push (§5.4)
+
+- Pre-checks:
+  - Working tree clean.
+  - `origin/dev` and `origin/main` (`5f0d1ab`) are ancestors of local `dev`/`main` (fast-forward).
+  - Diff `5f0d1ab..9a3f242` touches only `docs/`, `lib/` and `test/`; no `.env*` or `env/*.json`.
+- Pushed `feat/agy-gate3-r4`, `dev` and `main` to `9a3f242`.
+
+### Verification of `9a3f242`
+
+- **R4 — PASS.** The tablet `endDrawer` now has Watchlist / Trade / Alerts tabs. The drawer is 600px wide on Trade, and the index is clamped when no trade panel is passed. Covered by a new tablet test at 900×768.
+- **#1 — PASS.** The mobile `Chart Tools` bottom sheet hosts `DrawingToolbar`. The test arms HL through the sheet.
+- **#2 — PASS.** `startUserId` is captured before the RPC. Every one of the three success paths (normal, deleted-row reinsert, conflict merge) goes through `_persistAfterSync`, which drops the write when the user changed. Covered by the race test.
+- **#3 — PASS.** `_syncInFlight` queues the newest target and drains it in `finally` when the debouncer is idle and `ref.mounted`. If the controller is disposed mid-sync, the queued edit stays `isDirty` locally and `syncDirtyWorkspaces` retries it on next launch, which is acceptable.
+- **#4 — PASS.** `acquireLivePricesStream` is shared by `livePricesProvider`, the `main.dart` override and the test.
+- `fvm flutter analyze` → `No issues found!`
+- `fvm flutter test` → `138/138` passed.
+
+### Acknowledged
+
+- `PaperTradingPanel` overflows below ~560px (Claude-owned file). This affects the phone Trade tab, so it is a fix before mobile launch, tracked as CP-4 polish.
+
+### Next Actions
+
+1. **Claude:** Make `PaperTradingPanel` responsive below 560px when the User approves.
+2. **User:** `docs/WALKTHROUGH.md` §2, then §3 live checks (#3, #4, #6–#13) to close CP-4.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
