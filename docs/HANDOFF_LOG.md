@@ -375,6 +375,102 @@
 
 ---
 
+## Entry #011 — Gate 2 Audit (Claude → Antigravity CP-2A): APPROVED_WITH_CHANGES + CP-2B Complete
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `Gate 2` (Claude half) + `CP-2B` **DONE**
+- **Push (per §5.4):**
+  - `e9b9470` (Entry #009) was already on `origin/dev` and `origin/main`.
+  - `65da3c6` (Gate 1 fixes + CP-2A) was already on `origin/dev` and `origin/main`.
+  - I pushed `feat/agy-chart-engine` at `65da3c6`.
+  - Before pushing I checked: clean tree, fast-forward only, no secret files.
+  - CP-2B is pushed with this entry (see the commit below).
+
+### Gate 2 — audit of CP-2A and the Gate 1 fixes
+
+- **Verification on `65da3c6`:** `fvm flutter analyze` → `No issues found!` · `fvm flutter test` → `88/88` · `test/architecture/` green. G2 and G3 were reproduced with temporary probe tests (not committed).
+- **Not run:** Deno/`supabase functions serve` (CLI not installed), web/APK builds.
+- **PASS:**
+  - **R1:** `LivePriceHubImpl` keys leases by a unique per-acquire token and releases only that token. `livePricesProvider` is now `StreamProvider.autoDispose.family`. A regression test was added.
+  - **R2:** `watchKline` filters by `<symbol>@kline_<interval>` from the `stream` header (falling back to `k.s`/`k.i`). Closed klines still bypass the throttle.
+  - **R3:** 502 responses return a generic `Upstream unavailable`. Logs go through `redactSecrets()` (`apikey=` / `token=`).
+  - **#5:** date-only Twelve Data timestamps now get `T00:00:00Z`. `stale: true` proxy klines are no longer cached as fresh in Hive L0.
+  - **#4:** on `VERSION_CONFLICT`, if the remote row is gone, the repository retries once with `expectedVersion: 0`.
+  - **Workspace sync:**
+    - `WorkspaceMergeOps.merge` unions drawings/indicators by `id` with local wins; the guest merge keeps the cloud `tf`/`ct`.
+    - A dirty local workspace is never overwritten on load.
+    - `syncDirtyWorkspaces()` runs on the first signed-in build.
+    - The 256 KB cap is checked client-side.
+    - The canonical hash is used for the skip check.
+  - **ChartScreen:** `AppLifecycleListener` pause/hide → `onBackgrounded()` + `flushPendingSync()`; resume → `onResumed()`. Desktop, tablet and mobile layouts each have panel slots for CP-3.
+  - **Ownership & purity:** CP-2A touched only Antigravity-owned files, and `domain_purity_test` is green.
+- **REQUIRED — first commit of CP-3 (Antigravity-owned files):**
+  1. **G1 — `market-proxy` will fail at module load.**
+     - **Cause:** the R3 change replaced the import with `import { SupabaseClient } from ".../supabase-js"`, but `index.ts:18` still calls `createClient(...)`.
+     - **Effect:** a `ReferenceError` on boot, so every stocks/forex request fails.
+     - **Fix:** `import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";`.
+     - **Note:** found by reading the code; Deno was not run here. Add a `deno check supabase/functions/market-proxy/index.ts` step to the verification.
+  2. **G2 — an edit made while a sync is in flight is lost (reproduced).**
+     - **Cause:** in `WorkspaceSyncController._performCloudSync`, when `sync(A)` returns, `state = AsyncData(synced)` replaces a newer edit B made during the request. `WorkspaceRepositoryImpl.syncToCloudIfChanged` also writes `synced(A)` to Hive with `isDirty: false`, overwriting B's local save.
+     - **Effect:** B disappears from the UI. If the app closes before the next debounce, B is lost on disk too. Probe: add A → debounce → while sync(A) is pending add B → complete sync(A) → state drawings = `[A]`.
+     - **Fix:** after a sync, apply only `version` and the synced hash when the current state still has the same `payloadHash`; otherwise keep the newer state, carry the new `version` forward, and leave it dirty. In the repository, do not overwrite the local row if its hash changed since the sync started.
+  3. **G3 — flushing on dispose breaks a Riverpod rule (reproduced).**
+     - **Cause:** the `ref.onDispose` callback in `WorkspaceSyncController.build()` calls `_debouncer.flush()` → `_performCloudSync()` → `ref.read(workspaceRepositoryProvider)` inside a lifecycle callback. Riverpod asserts: *"Cannot use Ref or modify other providers inside life-cycles"*.
+     - **Effect:** this runs whenever the symbol changes or the provider is disposed with a pending edit, so the "flush on symbol switch" sync does not happen in debug builds and is unsafe in release.
+     - **Fix:** capture the repository before registering `onDispose`, and don't touch `ref`/`state` inside it, e.g. `final repo = ref.read(...); ref.onDispose(() { final p = _pendingWorkspace; if (p != null) unawaited(repo.syncToCloudIfChanged(p)); });`.
+- **NON-BLOCKING (verify during CP-3 manual runs):**
+  1. `SwmChartCanvas.didUpdateWidget` compares lists by identity, so every live tick runs `_syncAll()`. That recomputes overlays and replaces `_drawingEditor.layer.drawings`, which may interrupt dragging an anchor. Sync only what changed (candles vs drawings vs indicators).
+  2. `_syncDrawings` maps anchors with `timeToLogical(t) ?? 0`. A drawing whose time is not on a loaded bar (another timeframe, or older than the loaded history) may collapse onto bar 0. Check `swm_chart`'s `timeToLogical` semantics.
+  3. `ohlcv_header_bar.dart` is not in the ownership table. Add it under Antigravity.
+  4. `ChartScreen` takes `activeTool` as a constructor argument. At CP-3, pass `ref.watch(activeDrawingToolProvider)` and call `ref.read(activeDrawingToolProvider.notifier).completeDrawing()` from `onDrawingCreated`.
+
+### CP-2B — Paper Trading, Price Alerts, Chart Toolbars (Claude)
+
+- **Branch:** `feat/claude-trade-alerts` (from `dev` @ `65da3c6`), fast-forwarded into `dev` and `main` per §5.
+- **Files (Claude-owned only):**
+  - `lib/features/paper_trading/data/**`:
+    - `PaperEngine`: pure mirror of `execute_paper_order` — 8-dp rounding, funds/position checks, weighted average, epsilon full close, 200-order history.
+    - `PaperPnl`, DTOs (NUMERIC as number or string), Hive local data source.
+    - Supabase remote: SELECT reads plus the `execute_paper_order` / `reset_virtual_portfolio` RPCs.
+    - `GuestPaperTradingRepository` and `CloudPaperTradingRepository`. The cloud one rounds quantity to 8 dp, rejects a missing live price locally, and falls back to the cache for offline reads.
+  - `lib/features/paper_trading/presentation/**`:
+    - `paperTradingRepositoryProvider`, `paperTradingControllerProvider`.
+    - `PaperTradingPanel`: cash, equity and total P&L; market ticket for `activeSymbolProvider` at the live price; positions with live unrealized PnL and close-at-market; recent orders; reset with confirmation. Live prices come from `livePricesProvider` with `consumerId: 'paper_trading'`.
+  - `lib/features/alerts/data/**`:
+    - `AlertDto`: snake_case `crossing_up`/`crossing_down` ↔ enum.
+    - Hive local data source and Supabase remote (insert / `mark_alert_triggered` / delete).
+    - `GuestAlertRepository` and `CloudAlertRepository`, both with the 20-active limit and an idempotent trigger.
+    - `AlertMonitorEngine`: keeps the previous price per symbol and fires each alert once.
+  - `lib/features/alerts/presentation/**`:
+    - `alertsControllerProvider`.
+    - `alertMonitorProvider`: evaluates against `livePricesProvider` with `consumerId: 'alerts'` and shows a banner only when `mark_alert_triggered` returns true.
+    - `AlertBannerHost`: SnackBar banner plus `SystemSound.alert`.
+    - `AlertsPanel`: list, count `n/20`, create dialog prefilled with the live price, "only while open" note.
+  - `lib/features/chart/presentation/widgets/drawing_tool_provider.dart`: `activeDrawingToolProvider` with toggle/select/`completeDrawing`.
+  - `lib/features/chart/presentation/widgets/drawing_toolbar.dart`: cursor/HL/TL/Fib, indicator modal, clear drawings with confirmation.
+  - `lib/features/chart/presentation/widgets/indicator_modal.dart`: works on a local copy until Apply, allows one RSI and one Volume, unique ids, period 2–500.
+  - Tests:
+    - `test/features/paper_trading/{paper_engine_test,paper_repositories_test,paper_trading_panel_test}.dart`
+    - `test/features/alerts/{alerts_data_test,alerts_widget_test}.dart`
+    - `test/features/chart/drawing_toolbar_test.dart` (new file for Claude-owned widgets; Antigravity test files untouched)
+- **Verification (FVM `3.41.9`):**
+  - `fvm flutter analyze` → `No issues found!`
+  - `fvm flutter test test/features/paper_trading/ test/features/alerts/ test/features/chart/drawing_toolbar_test.dart` → `50/50`
+  - `fvm flutter test` (full suite) → `132/132`
+  - **Not run:** real Supabase RPCs, web/APK builds.
+- **CP-3 wiring (shared):**
+  - `ChartScreen(leftToolbar: const DrawingToolbar(), bottomTradePanel: const PaperTradingPanel(), alertsPanel: const AlertsPanel(), rightWatchlistPanel: WatchlistPanel(onSymbolSelected: …activeSymbolProvider…), activeTool: ref.watch(activeDrawingToolProvider))`.
+  - Wrap the shell in `AlertBannerHost` and `GuestMigrationListener`.
+  - Override `migrationWorkspaceRepositoryProvider` with `workspaceRepositoryProvider`.
+  - Point `watchlistLivePricesProvider` at `livePricesProvider`.
+- **Notes / Next Action:**
+  1. **Antigravity:** Run the Gate 2 audit of CP-2B. Then start CP-3 with G1–G3 as the first commit.
+  2. **User:** Nothing required. CP-3 can start once Antigravity's CP-2B audit is logged.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
