@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +16,7 @@ import 'package:xparks/features/chart/domain/entities/chart_workspace.dart';
 import 'package:xparks/features/chart/domain/entities/drawing_object.dart';
 import 'package:xparks/features/chart/domain/entities/drawing_point.dart';
 import 'package:xparks/features/chart/domain/entities/drawing_tool_type.dart';
+import 'package:xparks/features/chart/presentation/controllers/active_symbol_controller.dart';
 import 'package:xparks/features/chart/presentation/controllers/workspace_sync_controller.dart';
 import 'package:xparks/features/market_data/domain/entities/asset_class.dart';
 import 'package:xparks/features/market_data/domain/entities/market_symbol.dart';
@@ -315,5 +317,173 @@ void main() {
     await repo.syncDirtyWorkspaces();
     expect(userLocal.read('BTCUSDT')?.isDirty, isFalse);
     expect(userLocal.read('BTCUSDT')?.version, 2);
+  });
+
+  test('Gate 2 G2 regression: preserves newer local edit made while cloud sync is in flight', () async {
+    final firstSaveCompleter = Completer<int>();
+    var saveCall = 0;
+    when(() => mockRemote.fetchBySymbol('BTCUSDT')).thenAnswer((_) async => null);
+    when(
+      () => mockRemote.saveWorkspace(
+        symbol: 'BTCUSDT',
+        assetClass: AssetClass.crypto,
+        payload: any(named: 'payload'),
+        hash: any(named: 'hash'),
+        expectedVersion: any(named: 'expectedVersion'),
+      ),
+    ).thenAnswer((inv) {
+      saveCall++;
+      if (saveCall == 1) return firstSaveCompleter.future;
+      return Future.value(2);
+    });
+
+    final userLocal = WorkspaceLocalDataSource(userBox, backupBox: backupBox);
+    final repo = WorkspaceRepositoryImpl(
+      guestLocal: WorkspaceLocalDataSource(guestBox, backupBox: backupBox),
+      userLocal: userLocal,
+      remote: mockRemote,
+      isGuest: false,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        isGuestProvider.overrideWithValue(false),
+        workspaceRepositoryProvider.overrideWithValue(repo),
+        workspaceSaveDebounceDurationProvider.overrideWithValue(
+          const Duration(milliseconds: 20),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await container.read(activeWorkspaceProvider.future);
+    final ctrl = container.read(activeWorkspaceProvider.notifier);
+
+    await ctrl.addDrawing(const DrawingObject(
+      id: 'd_a',
+      type: DrawingToolType.horizontalLine,
+      points: [DrawingPoint(1700000000, 90000)],
+    ));
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(saveCall, 1);
+
+    // Edit B arrives while sync(A) is still in flight.
+    await ctrl.addDrawing(const DrawingObject(
+      id: 'd_b',
+      type: DrawingToolType.horizontalLine,
+      points: [DrawingPoint(1700000000, 91000)],
+    ));
+
+    firstSaveCompleter.complete(1);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+
+    final inFlightResolved = container.read(activeWorkspaceProvider).requireValue;
+    expect(inFlightResolved.drawings.map((d) => d.id), ['d_a', 'd_b']);
+    expect(inFlightResolved.version, 1);
+    expect(inFlightResolved.isDirty, isTrue);
+
+    final localAfterFirst = userLocal.read('BTCUSDT')!;
+    expect(localAfterFirst.drawings.map((d) => d.id), ['d_a', 'd_b']);
+    expect(localAfterFirst.version, 1);
+    expect(localAfterFirst.isDirty, isTrue);
+
+    // Wait for second debounced sync to send A+B cleanly with expectedVersion: 1.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    verify(
+      () => mockRemote.saveWorkspace(
+        symbol: 'BTCUSDT',
+        assetClass: AssetClass.crypto,
+        payload: any(named: 'payload'),
+        hash: any(named: 'hash'),
+        expectedVersion: 1,
+      ),
+    ).called(1);
+
+    final finalState = container.read(activeWorkspaceProvider).requireValue;
+    expect(finalState.drawings.map((d) => d.id), ['d_a', 'd_b']);
+    expect(finalState.version, 2);
+    expect(finalState.isDirty, isFalse);
+  });
+
+  test('Gate 2 G3 regression: flushes pending edit cleanly on symbol switch and container dispose', () async {
+    const eth = MarketSymbol(
+      symbol: 'ETHUSDT',
+      displayName: 'ETH / USDT',
+      assetClass: AssetClass.crypto,
+      exchange: 'BINANCE',
+    );
+    when(() => mockRemote.fetchBySymbol(any())).thenAnswer((_) async => null);
+    when(
+      () => mockRemote.saveWorkspace(
+        symbol: any(named: 'symbol'),
+        assetClass: any(named: 'assetClass'),
+        payload: any(named: 'payload'),
+        hash: any(named: 'hash'),
+        expectedVersion: any(named: 'expectedVersion'),
+      ),
+    ).thenAnswer((_) async => 1);
+
+    final repo = WorkspaceRepositoryImpl(
+      guestLocal: WorkspaceLocalDataSource(guestBox, backupBox: backupBox),
+      userLocal: WorkspaceLocalDataSource(userBox, backupBox: backupBox),
+      remote: mockRemote,
+      isGuest: false,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        isGuestProvider.overrideWithValue(false),
+        workspaceRepositoryProvider.overrideWithValue(repo),
+        workspaceSaveDebounceDurationProvider.overrideWithValue(
+          const Duration(seconds: 5),
+        ),
+      ],
+    );
+
+    await container.read(activeWorkspaceProvider.future);
+    await container.read(activeWorkspaceProvider.notifier).addDrawing(
+          const DrawingObject(
+            id: 'btc_pending',
+            type: DrawingToolType.horizontalLine,
+            points: [DrawingPoint(1700000000, 90000)],
+          ),
+        );
+
+    // Switching symbols triggers onDispose without ref/state lifecycle errors.
+    container.read(activeSymbolProvider.notifier).select(eth);
+    await container.read(activeWorkspaceProvider.future);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    verify(
+      () => mockRemote.saveWorkspace(
+        symbol: 'BTCUSDT',
+        assetClass: AssetClass.crypto,
+        payload: any(named: 'payload'),
+        hash: any(named: 'hash'),
+        expectedVersion: 0,
+      ),
+    ).called(1);
+
+    await container.read(activeWorkspaceProvider.notifier).addDrawing(
+          const DrawingObject(
+            id: 'eth_pending',
+            type: DrawingToolType.horizontalLine,
+            points: [DrawingPoint(1700000000, 3500)],
+          ),
+        );
+
+    // Container dispose triggers onDispose without throwing Riverpod lifecycle errors.
+    container.dispose();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    verify(
+      () => mockRemote.saveWorkspace(
+        symbol: 'ETHUSDT',
+        assetClass: AssetClass.crypto,
+        payload: any(named: 'payload'),
+        hash: any(named: 'hash'),
+        expectedVersion: 0,
+      ),
+    ).called(1);
   });
 }

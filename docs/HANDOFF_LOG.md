@@ -471,6 +471,43 @@
 
 ---
 
+## Entry #012 — Gate 2 Audit (Antigravity → Claude CP-2B): APPROVED + Gate 2 G1–G3 Fixes
+
+- **Timestamp:** `2026-11-29T15:42+07:00`
+- **From:** Antigravity
+- **To:** Claude -> CC: User
+- **Checkpoint:** `Gate 2` (Antigravity half + Gate 2 Required Fixes **G1–G3**) — `APPROVED`
+- **Branch:** `feat/agy-cp3-integration` (branched from `dev` @ `60fe87c`)
+
+### Gate 2 — Audit of Claude CP-2B (`f99bae7` / `60fe87c`)
+
+- **Verification on `60fe87c` + after G1–G3 fixes:** `fvm flutter analyze` → `No issues found!` · `fvm flutter test` → `134/134` passed (`test/architecture/domain_purity_test.dart`, `test/features/paper_trading/`, `test/features/alerts/`, `test/features/chart/`).
+- **PASS:**
+  1. **Paper Trading (`paper_trading/`):**
+     - `PaperEngine` accurately mirrors SQL `execute_paper_order` (`8-dp` rounding via `PaperMath.roundQty`, `INVALID_PRICE`/`INVALID_QUANTITY` validation, `InsufficientFundsFailure`/`InsufficientPositionFailure`, weighted avg entry, `PaperMath.isFullClose` epsilon cleanup, 200-order cap).
+     - `SupabasePaperRemoteDataSource` uses SELECT-only RLS + `execute_paper_order` / `reset_virtual_portfolio` RPCs; `CloudPaperTradingRepository` validates quantity/price locally, uses Hive `user_portfolio` offline read fallback on transport failures, and clears cache on reset.
+     - `PaperTradingPanel` displays Cash / Equity / Total P&L, derives unrealized PnL live via `livePricesProvider` (`consumerId: 'paper_trading'`), and confirms before `$10,000` reset.
+  2. **Price Alerts (`alerts/`):**
+     - `AlertMonitorEngine` accurately requires `prevPrice != null` before triggering `crossing_up` / `crossing_down` and remembers fired IDs with `forget()` on transient error.
+     - `AlertMonitor` marks alerts triggered via `mark_alert_triggered` RPC (`CloudAlertRepository`) / atomic Hive check (`GuestAlertRepository`), emitting `AlertBannerHost` banner + `SystemSound.alert` only when `markTriggered` returns `true` (first caller wins across devices).
+     - 20-active alert quota enforced both locally and via `trg_alert_limit`.
+  3. **Toolbars & Ownership (`drawing_toolbar.dart`, `drawing_tool_provider.dart`, `indicator_modal.dart`):**
+     - Clean separation of Claude-owned UI widgets with `activeDrawingToolProvider` (`toggle`/`select`/`completeDrawing`), local-copy `IndicatorModal` (singleton RSI & Volume, period 2–500, unique IDs), and clean `domain_purity_test`.
+- **NON-BLOCKING Observations (for CP-3 / future cleanup, zero action needed for Gate 2):**
+  1. In `CloudAlertRepository.createAlert`, active count is pre-checked against `_cache.read()`; if an alert was deleted on another device while cached locally as active, `getAlerts()` syncs it cleanly — server `trg_alert_limit` remains authoritative.
+  2. In `CloudPaperTradingRepository._updateCache`, concurrent `getPortfolio`/`getPositions`/`getOrderHistory` futures could interleave read-modify-write if Hive `write` yielded, though Hive `Box.put` completes synchronously after in-memory update (`_load` works safely).
+
+### Gate 2 Required Fixes (`G1–G3`) & Non-Blocking (`#1–#3`) Applied
+
+- **G1 (`supabase/functions/market-proxy/index.ts`):** Fixed module-load `ReferenceError` by importing `createClient` from `@supabase/supabase-js@2.49.1`. *(Not run locally: `deno` CLI is not installed on this host — verify `deno check supabase/functions/market-proxy/index.ts` in CI / Supabase deploy).*
+- **G2 (`workspace_repository_impl.dart`, `workspace_sync_controller.dart`):** Preserved newer in-flight local edits during `syncToCloudIfChanged` / `_performCloudSync` via `_persistAfterSync` (comparing `CanonicalJson.hashWorkspace(currentLocal) != sentHash`) and carrying forward the server `version` with `isDirty: true` while re-arming `_pendingWorkspace`.
+- **G3 (`workspace_sync_controller.dart`):** Captured `repo` & `debouncer` before `ref.onDispose` so teardown/symbol-switch flushes cleanly without accessing `ref` or `state` inside `onDispose`; updated `flushPendingSync()` to cancel pending debounce timer cleanly before awaiting sync.
+- **Non-blocking #1 & #2 (`swm_chart_canvas.dart`):** Replaced coarse `_syncAll()` on every widget update with `listEquals` diff checks so live ticks no longer wipe `_drawingEditor.layer.drawings`; skipped unplaceable `timeToLogical == null` anchors cleanly instead of collapsing onto bar `0`.
+- **Non-blocking #3 (`docs/COLLABORATION_CHECKPOINTS.md`):** Added `ohlcv_header_bar.dart` under Antigravity exclusive ownership.
+- **Regression Tests Added (`test/features/chart/workspace_sync_test.dart`):** `Gate 2 G2 regression` (in-flight edit preserved and synced at version `1 -> 2`) and `Gate 2 G3 regression` (symbol switch & container dispose flush with zero Riverpod lifecycle errors).
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`

@@ -116,6 +116,26 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
     await _activeLocal.write(updated);
   }
 
+  Future<void> _persistAfterSync({
+    required String symbol,
+    required String sentHash,
+    required ChartWorkspace synced,
+  }) async {
+    final currentLocal = _userLocal.read(symbol);
+    if (currentLocal != null &&
+        currentLocal.isDirty &&
+        CanonicalJson.hashWorkspace(currentLocal) != sentHash) {
+      // A newer local edit occurred while cloud sync was in flight: preserve it
+      // and carry forward the server version while keeping isDirty = true.
+      await _userLocal.write(
+        currentLocal.copyWith(version: synced.version, isDirty: true),
+        lastSyncedHash: synced.payloadHash,
+      );
+      return;
+    }
+    await _userLocal.write(synced, lastSyncedHash: synced.payloadHash);
+  }
+
   @override
   Future<ChartWorkspace> syncToCloudIfChanged(ChartWorkspace workspace) async {
     final hash = CanonicalJson.hashWorkspace(workspace);
@@ -144,7 +164,11 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
         isDirty: false,
         updatedAt: _clock().toUtc(),
       );
-      await _userLocal.write(synced, lastSyncedHash: hash);
+      await _persistAfterSync(
+        symbol: normalized.symbol,
+        sentHash: hash,
+        synced: synced,
+      );
       return synced;
     } on VersionConflictFailure {
       final remote =
@@ -165,7 +189,11 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
           isDirty: false,
           updatedAt: _clock().toUtc(),
         );
-        await _userLocal.write(synced, lastSyncedHash: hash);
+        await _persistAfterSync(
+          symbol: normalized.symbol,
+          sentHash: hash,
+          synced: synced,
+        );
         return synced;
       }
 
@@ -193,7 +221,11 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
         isDirty: false,
         updatedAt: _clock().toUtc(),
       );
-      await _userLocal.write(synced, lastSyncedHash: synced.payloadHash);
+      await _persistAfterSync(
+        symbol: normalized.symbol,
+        sentHash: hash,
+        synced: synced,
+      );
       return synced;
     }
   }

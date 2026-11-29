@@ -61,18 +61,18 @@ class WorkspaceSyncController extends AsyncNotifier<ChartWorkspace> {
     final repo = ref.watch(workspaceRepositoryProvider);
     final delay = ref.watch(workspaceSaveDebounceDurationProvider);
 
-    // Flush any pending edit from the previous symbol before switching.
-    if (_debouncer?.hasPending ?? false) {
-      _debouncer?.flush();
-    }
-    _debouncer?.dispose();
-    _debouncer = Debouncer(delay: delay);
+    final debouncer = Debouncer(delay: delay);
+    _debouncer = debouncer;
 
     ref.onDispose(() {
-      if (_debouncer?.hasPending ?? false) {
-        _debouncer?.flush();
+      debouncer.dispose();
+      final pending = _pendingWorkspace;
+      _pendingWorkspace = null;
+      if (pending != null) {
+        unawaited(
+          repo.syncToCloudIfChanged(pending).catchError((_) => pending),
+        );
       }
-      _debouncer?.dispose();
     });
 
     if (!isGuest && !_syncDirtyChecked) {
@@ -152,10 +152,10 @@ class WorkspaceSyncController extends AsyncNotifier<ChartWorkspace> {
 
   /// Flushes any pending 2s debounced save immediately (symbol switch / pause / dispose).
   Future<void> flushPendingSync() async {
-    _debouncer?.flush();
+    _debouncer?.cancel();
     final pending = _pendingWorkspace;
-    if (pending != null) {
-      await _performCloudSync(pending);
+    if (pending != null && ref.mounted) {
+      await _performCloudSync(pending, ref.read(workspaceRepositoryProvider));
     }
   }
 
@@ -169,24 +169,46 @@ class WorkspaceSyncController extends AsyncNotifier<ChartWorkspace> {
     );
 
     await repo.saveLocalImmediate(next);
+    if (!ref.mounted) return;
     state = AsyncData(next);
     _pendingWorkspace = next;
 
     _debouncer?.run(() {
       final target = _pendingWorkspace;
-      if (target != null) {
-        unawaited(_performCloudSync(target));
+      if (target != null && ref.mounted) {
+        unawaited(_performCloudSync(target, repo));
       }
     });
   }
 
-  Future<void> _performCloudSync(ChartWorkspace target) async {
-    _pendingWorkspace = null;
-    final repo = ref.read(workspaceRepositoryProvider);
+  Future<void> _performCloudSync(
+    ChartWorkspace target,
+    WorkspaceRepository repo,
+  ) async {
+    final targetHash = target.payloadHash;
+    if (_pendingWorkspace?.payloadHash == targetHash) {
+      _pendingWorkspace = null;
+    }
     try {
       final synced = await repo.syncToCloudIfChanged(target);
-      if (ref.mounted && state.value?.symbol == synced.symbol) {
+      if (!ref.mounted) return;
+      final current = state.value;
+      if (current == null || current.symbol != synced.symbol) return;
+
+      if (current.payloadHash == targetHash) {
         state = AsyncData(synced);
+      } else {
+        // Newer edit happened while sync(target) was in flight: preserve it,
+        // carry forward the new server version, and keep isDirty = true.
+        final carried = current.copyWith(
+          version: synced.version,
+          isDirty: true,
+        );
+        state = AsyncData(carried);
+        if (_pendingWorkspace != null &&
+            _pendingWorkspace!.symbol == carried.symbol) {
+          _pendingWorkspace = carried;
+        }
       }
     } catch (_) {
       // Keeps local isDirty = true so syncDirtyWorkspaces retries on next launch.

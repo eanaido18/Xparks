@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:swm_chart/swm_chart.dart';
 import 'package:xparks/core/constants/app_colors.dart';
@@ -105,11 +106,23 @@ class _SwmChartCanvasState extends State<SwmChartCanvas> {
   @override
   void didUpdateWidget(covariant SwmChartCanvas oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.chartType != widget.chartType ||
-        oldWidget.candles != widget.candles ||
-        oldWidget.indicators != widget.indicators ||
-        oldWidget.drawings != widget.drawings) {
-      _syncAll();
+    final chartTypeChanged = oldWidget.chartType != widget.chartType;
+    final candlesChanged = !listEquals(oldWidget.candles, widget.candles);
+    final indicatorsChanged =
+        !listEquals(oldWidget.indicators, widget.indicators);
+    final drawingsChanged = !listEquals(oldWidget.drawings, widget.drawings);
+
+    if (chartTypeChanged || candlesChanged) {
+      _syncMainSeries();
+    }
+    if (candlesChanged || indicatorsChanged) {
+      _syncVolume();
+      _syncOverlays();
+      _syncRsiPane();
+    }
+    if (drawingsChanged ||
+        (oldWidget.candles.isEmpty && widget.candles.isNotEmpty)) {
+      _syncDrawings();
     }
     if (oldWidget.activeTool != widget.activeTool) {
       _applyDrawingTool(widget.activeTool);
@@ -368,14 +381,25 @@ class _SwmChartCanvasState extends State<SwmChartCanvas> {
   }
 
   void _syncDrawings() {
+    if (widget.candles.isEmpty) {
+      _drawingEditor.layer.drawings = const [];
+      return;
+    }
     final ts = _controller.timeScale();
     final mapped = <Drawing>[];
     for (final d in widget.drawings) {
       if (d.points.isEmpty) continue;
-      final anchors = [
-        for (final pt in d.points)
-          DrawingAnchor(ts.timeToLogical(pt.timeSec) ?? 0, pt.price),
-      ];
+      final anchors = <DrawingAnchor>[];
+      var placeable = true;
+      for (final pt in d.points) {
+        final logical = ts.timeToLogical(pt.timeSec);
+        if (logical == null) {
+          placeable = false;
+          break;
+        }
+        anchors.add(DrawingAnchor(logical, pt.price));
+      }
+      if (!placeable) continue;
       final style = DrawingStyle(
         color: _parseHexColor(d.colorHex),
         lineWidth: d.lineWidth,
