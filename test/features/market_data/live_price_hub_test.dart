@@ -121,4 +121,26 @@ void main() {
 
     lease.release();
   });
+
+  test('Gate 1 R1 regression: releasing old lease after re-acquire for same consumerId keeps new lease active', () {
+    final hub = LivePriceHubImpl(
+      wsService: mockWs,
+      proxyDatasource: mockProxy,
+    );
+    addTearDown(hub.dispose);
+
+    final oldLease = hub.acquire('watchlist', {btc});
+    verify(() => mockWs.setMiniTickerSymbols({'BTCUSDT'})).called(1);
+
+    // Riverpod autoDispose family acquires new lease before disposing old one
+    final newLease = hub.acquire('watchlist', {btc, eth});
+    verify(() => mockWs.setMiniTickerSymbols({'BTCUSDT', 'ETHUSDT'})).called(1);
+
+    // Releasing oldLease must NOT drop the newLease's {BTCUSDT, ETHUSDT}
+    oldLease.release();
+    verifyNever(() => mockWs.setMiniTickerSymbols(const {}));
+
+    newLease.release();
+    verify(() => mockWs.setMiniTickerSymbols(const {})).called(1);
+  });
 }

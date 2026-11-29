@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import {
   buildL1Key,
   getL1,
@@ -23,6 +23,10 @@ const supabaseAdmin = createClient(
 // Per-isolate in-flight request coalescing + cached allowlist (10 min TTL)
 const inFlightRequests = new Map<string, Promise<Record<string, unknown>>>();
 let allowlistCache: { map: Map<string, SupportedSymbolRow>; expiresAt: number } | null = null;
+
+function redactSecrets(message: string): string {
+  return message.replace(/(apikey|token)=[^&\s]+/gi, "$1=[REDACTED]");
+}
 
 function buildCorsHeaders(req: Request): Record<string, string> {
   const configured = (Deno.env.get("ALLOWED_ORIGINS") ?? "")
@@ -252,19 +256,15 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      return jsonResponse(
-        { error: upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr) },
-        502,
-        corsHeaders,
-      );
+      const rawMsg = upstreamErr instanceof Error ? upstreamErr.message : String(upstreamErr);
+      console.error("market-proxy upstream error:", redactSecrets(rawMsg));
+      return jsonResponse({ error: "Upstream unavailable" }, 502, corsHeaders);
     } finally {
       inFlightRequests.delete(l1Key);
     }
   } catch (err) {
-    return jsonResponse(
-      { error: err instanceof Error ? err.message : String(err) },
-      502,
-      corsHeaders,
-    );
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    console.error("market-proxy internal error:", redactSecrets(rawMsg));
+    return jsonResponse({ error: "Upstream unavailable" }, 502, corsHeaders);
   }
 });

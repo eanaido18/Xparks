@@ -87,7 +87,10 @@ export async function fetchTwelveDataKlines(
 
   const candles: NormalizedCandle[] = [];
   for (const raw of body.values as Array<Record<string, string>>) {
-    const iso = raw.datetime.includes("T") ? `${raw.datetime}Z` : `${raw.datetime.replace(" ", "T")}Z`;
+    const dt = raw.datetime.trim();
+    const iso = dt.includes("T")
+      ? `${dt}Z`
+      : (dt.includes(" ") ? `${dt.replace(" ", "T")}Z` : `${dt}T00:00:00Z`);
     const time = Math.floor(new Date(iso).getTime() / 1000);
     if (!Number.isFinite(time)) continue;
     candles.push({

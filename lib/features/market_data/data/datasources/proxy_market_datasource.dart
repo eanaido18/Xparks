@@ -55,6 +55,21 @@ class ProxyMarketDatasource {
     int limit = 200,
     int? afterSec,
   }) async {
+    final result = await getKlinesWithMeta(
+      symbol: symbol,
+      timeframe: timeframe,
+      limit: limit,
+      afterSec: afterSec,
+    );
+    return result.candles;
+  }
+
+  Future<({List<Candle> candles, bool isStale})> getKlinesWithMeta({
+    required String symbol,
+    required Timeframe timeframe,
+    int limit = 200,
+    int? afterSec,
+  }) async {
     if (_baseUrl.isEmpty || _anonKey.isEmpty) {
       throw const ValidationFailure('Supabase configuration missing for stocks/forex');
     }
@@ -74,7 +89,8 @@ class ProxyMarketDatasource {
 
       final body = response.data ?? const <String, dynamic>{};
       final rawCandles = body['candles'] as List<dynamic>? ?? const [];
-      return [
+      final isStale = body['stale'] as bool? ?? false;
+      final candles = [
         for (final c in rawCandles)
           if (c is Map<String, dynamic>)
             Candle(
@@ -87,6 +103,7 @@ class ProxyMarketDatasource {
               isClosed: true,
             ),
       ];
+      return (candles: candles, isStale: isStale);
     } catch (e) {
       throw ErrorMapper.mapException(e);
     }

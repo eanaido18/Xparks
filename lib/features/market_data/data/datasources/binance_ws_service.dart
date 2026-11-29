@@ -34,7 +34,8 @@ class BinanceWsService {
   final DateTime Function() _clock;
   final Random _random;
 
-  final _rawKlineController = StreamController<Candle>.broadcast();
+  final _rawKlineController =
+      StreamController<({String stream, Candle candle})>.broadcast();
   final _miniTickerController = StreamController<TickerTick>.broadcast();
 
   WebSocketChannel? _channel;
@@ -60,6 +61,8 @@ class BinanceWsService {
 
   /// Throttles open intra-candle ticks to 10 FPS (100ms), while ALWAYS passing
   /// closed klines (`isClosed == true`) immediately without throttling.
+  /// Filters strictly by `symbol@kline_<interval>` so late frames from a
+  /// previously viewed symbol never leak into the active chart (Gate 1 R2).
   Stream<Candle> watchKline({
     required String symbol,
     required Timeframe timeframe,
@@ -70,7 +73,11 @@ class BinanceWsService {
       _ensureConnectedAndSyncStreams();
     }
 
-    final openThrottled = _rawKlineController.stream
+    final filtered = _rawKlineController.stream
+        .where((e) => e.stream == streamName)
+        .map((e) => e.candle);
+
+    final openThrottled = filtered
         .where((c) => !c.isClosed)
         .throttleTime(
           const Duration(milliseconds: QuotaLimits.wsUiThrottleMs),
@@ -78,8 +85,7 @@ class BinanceWsService {
           trailing: true,
         );
 
-    final closedUnthrottled =
-        _rawKlineController.stream.where((c) => c.isClosed);
+    final closedUnthrottled = filtered.where((c) => c.isClosed);
 
     return Rx.merge([openThrottled, closedUnthrottled]);
   }
@@ -200,6 +206,7 @@ class BinanceWsService {
       // Ignore SUBSCRIBE/UNSUBSCRIBE ack responses {"result": null, "id": 1}
       if (decoded.containsKey('result') && !decoded.containsKey('data')) return;
 
+      final streamHeader = decoded['stream']?.toString().toLowerCase();
       final payload = decoded['data'] is Map<String, dynamic>
           ? decoded['data'] as Map<String, dynamic>
           : decoded;
@@ -208,8 +215,15 @@ class BinanceWsService {
       if (eventType == 'kline') {
         final k = payload['k'] as Map<String, dynamic>?;
         if (k == null) return;
-        _rawKlineController.add(
-          Candle(
+        final sym = (k['s'] ?? payload['s'] ?? '').toString().toLowerCase();
+        final interval = k['i']?.toString() ?? '';
+        final streamName = streamHeader ??
+            (sym.isNotEmpty && interval.isNotEmpty ? '$sym@kline_$interval' : '');
+        if (streamName.isEmpty) return;
+
+        _rawKlineController.add((
+          stream: streamName,
+          candle: Candle(
             timeSec: (k['t'] as num).toInt() ~/ 1000,
             open: double.parse(k['o'].toString()),
             high: double.parse(k['h'].toString()),
@@ -218,7 +232,7 @@ class BinanceWsService {
             volume: double.parse(k['v'].toString()),
             isClosed: k['x'] as bool? ?? false,
           ),
-        );
+        ));
       } else if (eventType == '24hrMiniTicker') {
         final symbol = payload['s']?.toString().toUpperCase();
         if (symbol == null || symbol.isEmpty) return;

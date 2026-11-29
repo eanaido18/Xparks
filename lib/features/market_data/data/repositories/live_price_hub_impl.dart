@@ -11,6 +11,10 @@ import 'package:xparks/features/market_data/domain/repositories/live_price_hub.d
 
 /// Ref-counted live-price hub shared across Watchlist, Paper Trading, Alerts,
 /// and Chart header (API_CONTRACTS.md §2.1 & ARCHITECTURE.md §7A).
+///
+/// Leases are keyed by unique per-acquire tokens (Gate 1 R1) so when an
+/// autoDispose family updates its symbol set, releasing the old lease never
+/// deletes the newly acquired lease.
 class LivePriceHubImpl implements LivePriceHub {
   LivePriceHubImpl({
     required BinanceWsService wsService,
@@ -35,7 +39,7 @@ class LivePriceHubImpl implements LivePriceHub {
   final Duration _throttleDuration;
   final Duration _backgroundGraceDuration;
 
-  final Map<String, Set<MarketSymbol>> _leases = {};
+  final Map<int, Set<MarketSymbol>> _leases = {};
   final Map<String, TickerTick> _latestPrices = {};
 
   final _mergedMapController =
@@ -47,6 +51,7 @@ class LivePriceHubImpl implements LivePriceHub {
   Timer? _graceTimer;
   bool _isBackgroundDisconnected = false;
   bool _isDisposed = false;
+  int _nextToken = 1;
   Set<String> _activeNonCryptoSymbols = const {};
 
   /// Emits when app resumes after a grace-period disconnect so charts can run
@@ -55,25 +60,24 @@ class LivePriceHubImpl implements LivePriceHub {
 
   @override
   LivePriceLease acquire(String consumerId, Set<MarketSymbol> symbols) {
-    final lease = _LivePriceLeaseImpl(
-      hub: this,
-      consumerId: consumerId,
-    );
-    _leases[consumerId] = Set<MarketSymbol>.of(symbols);
+    final token = _nextToken++;
+    final lease = _LivePriceLeaseImpl(hub: this, token: token);
+    _leases[token] = Set<MarketSymbol>.of(symbols);
     _recomputeSubscriptions();
     return lease;
   }
 
-  void _updateLease(String consumerId, Set<MarketSymbol> symbols) {
-    if (_isDisposed) return;
-    _leases[consumerId] = Set<MarketSymbol>.of(symbols);
+  void _updateLease(int token, Set<MarketSymbol> symbols) {
+    if (_isDisposed || !_leases.containsKey(token)) return;
+    _leases[token] = Set<MarketSymbol>.of(symbols);
     _recomputeSubscriptions();
   }
 
-  void _releaseLease(String consumerId) {
+  void _releaseLease(int token) {
     if (_isDisposed) return;
-    _leases.remove(consumerId);
-    _recomputeSubscriptions();
+    if (_leases.remove(token) != null) {
+      _recomputeSubscriptions();
+    }
   }
 
   @override
@@ -158,7 +162,6 @@ class LivePriceHubImpl implements LivePriceHub {
     _stopPolling();
     if (_activeNonCryptoSymbols.isEmpty || _isDisposed) return;
 
-    // Poll immediately on lease acquisition, then every 60s (L2 TTL)
     unawaited(_pollNonCryptoQuotes());
     _pollTimer = Timer.periodic(_pollInterval, (_) {
       unawaited(_pollNonCryptoQuotes());
@@ -193,24 +196,24 @@ class LivePriceHubImpl implements LivePriceHub {
 class _LivePriceLeaseImpl implements LivePriceLease {
   _LivePriceLeaseImpl({
     required LivePriceHubImpl hub,
-    required String consumerId,
+    required int token,
   })  : _hub = hub,
-        _consumerId = consumerId;
+        _token = token;
 
   final LivePriceHubImpl _hub;
-  final String _consumerId;
+  final int _token;
   bool _released = false;
 
   @override
   void update(Set<MarketSymbol> symbols) {
     if (_released) return;
-    _hub._updateLease(_consumerId, symbols);
+    _hub._updateLease(_token, symbols);
   }
 
   @override
   void release() {
     if (_released) return;
     _released = true;
-    _hub._releaseLease(_consumerId);
+    _hub._releaseLease(_token);
   }
 }

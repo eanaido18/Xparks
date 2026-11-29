@@ -39,20 +39,26 @@ class MarketDataRepositoryImpl implements MarketDataRepository {
     }
 
     try {
-      final candles = symbol.assetClass == AssetClass.crypto
-          ? await _binanceRest.getKlines(
-              symbol: symbol.symbol,
-              timeframe: timeframe,
-              limit: limit,
-            )
-          : await _proxyDatasource.getKlines(
-              symbol: symbol.symbol,
-              timeframe: timeframe,
-              limit: limit,
-            );
-
-      await _candleCache.put(symbol, timeframe, candles);
-      return candles;
+      if (symbol.assetClass == AssetClass.crypto) {
+        final candles = await _binanceRest.getKlines(
+          symbol: symbol.symbol,
+          timeframe: timeframe,
+          limit: limit,
+        );
+        await _candleCache.put(symbol, timeframe, candles);
+        return candles;
+      } else {
+        final result = await _proxyDatasource.getKlinesWithMeta(
+          symbol: symbol.symbol,
+          timeframe: timeframe,
+          limit: limit,
+        );
+        // Do not cache stale L2 responses as fresh in Hive L0.
+        if (!result.isStale) {
+          await _candleCache.put(symbol, timeframe, result.candles);
+        }
+        return result.candles;
+      }
     } catch (_) {
       final stale = _candleCache.getStale(symbol, timeframe);
       if (stale != null && stale.isNotEmpty) return stale;

@@ -79,20 +79,32 @@ void main() {
     expect(stale, [c1]);
   });
 
-  test('routes stocks/forex to Edge proxy and merges getCandlesSince gap candles', () async {
-    when(() => mockProxy.getKlines(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200))
-        .thenAnswer((_) async => [c1]);
+  test('routes stocks/forex to Edge proxy, skips Hive L0 on stale L2, and merges gap candles', () async {
+    when(() => mockProxy.getKlinesWithMeta(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200))
+        .thenAnswer((_) async => (candles: [c1], isStale: false));
     when(() => mockProxy.getKlines(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200, afterSec: 1700000000))
         .thenAnswer((_) async => [c2]);
 
     final hist = await repo.getHistoricalCandles(symbol: aapl, timeframe: Timeframe.d1, limit: 200);
     expect(hist, [c1]);
+    verify(() => mockProxy.getKlinesWithMeta(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200)).called(1);
 
     final gap = await repo.getCandlesSince(symbol: aapl, timeframe: Timeframe.d1, afterTimeSec: 1700000000);
     expect(gap, [c2]);
 
-    // Cache now holds merged [c1, c2]
+    // Cache now holds merged [c1, c2] (0 network calls)
     final cachedMerged = await repo.getHistoricalCandles(symbol: aapl, timeframe: Timeframe.d1, limit: 200);
     expect(cachedMerged, [c1, c2]);
+    verifyNever(() => mockProxy.getKlinesWithMeta(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200));
+
+    // Stale L2 response is NOT cached as fresh
+    now = now.add(const Duration(seconds: 4000));
+    when(() => mockProxy.getKlinesWithMeta(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200))
+        .thenAnswer((_) async => (candles: [c1], isStale: true));
+    final staleResp = await repo.getHistoricalCandles(symbol: aapl, timeframe: Timeframe.d1, limit: 200);
+    expect(staleResp, [c1]);
+    // Subsequent call still hits proxy because stale was not cached as fresh
+    await repo.getHistoricalCandles(symbol: aapl, timeframe: Timeframe.d1, limit: 200);
+    verify(() => mockProxy.getKlinesWithMeta(symbol: 'AAPL', timeframe: Timeframe.d1, limit: 200)).called(2);
   });
 }

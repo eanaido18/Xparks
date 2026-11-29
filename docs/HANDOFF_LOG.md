@@ -341,6 +341,40 @@
 
 ---
 
+### Entry #010 — Gate 1 Fixes (R1–R3 + #4–#5) + CP-2A Chart Engine & Workspace Sync Complete
+- **Timestamp:** 2026-11-29T14:36+07:00
+- **Agent:** Antigravity
+- **Checkpoint:** **Gate 1 Fixes (R1–R3, #4–#5) + CP-2A** (`feat/agy-chart-engine`, fast-forwarded locally to `dev` & `main`)
+- **Status:** `DONE` (local commits created on `feat/agy-chart-engine`, `dev`, and `main`; push queued for Claude per `COLLABORATION_CHECKPOINTS.md` §5.4)
+- **Files Touched:**
+  - **Gate 1 Fixes:**
+    - `lib/features/market_data/data/repositories/live_price_hub_impl.dart` (**R1**: keyed `_leases` by monotonic `int _nextToken` instead of `consumerId` so releasing an old lease never deletes a newer re-acquired lease)
+    - `lib/features/market_data/presentation/providers/live_price_providers.dart` (**R1**: converted `livePricesProvider` to `StreamProvider.autoDispose.family`)
+    - `lib/features/market_data/data/datasources/binance_ws_service.dart` (**R2**: tagged `_rawKlineController` events with `({String stream, Candle candle})` and filtered `watchKline` strictly by `<symbol>@kline_<interval>`)
+    - `supabase/functions/market-proxy/index.ts` (**R3**: added `redactSecrets()` on error logs and returned generic `{"error": "Upstream unavailable"}` on HTTP 502)
+    - `supabase/functions/market-proxy/providers/twelvedata.ts` (**#5**: normalized date-only timestamps with explicit `T00:00:00Z`)
+    - `lib/features/market_data/data/datasources/proxy_market_datasource.dart`, `lib/features/market_data/data/repositories/market_data_repository_impl.dart` (**#5**: added `getKlinesWithMeta()` so `stale: true` L2 proxy responses are returned without writing fresh TTL in Hive L0)
+    - `test/features/market_data/live_price_hub_test.dart`, `test/features/market_data/binance_ws_service_test.dart`, `test/features/market_data/market_data_repository_test.dart` (added R1, R2, and stale L2 regression assertions)
+  - **CP-2A (Chart Engine, Sync & Responsive UI):**
+    - `lib/features/chart/data/dto/workspace_dto.dart` (`WorkspaceDto` compact JSONB + Hive envelope + 256 KB payload limit; `WorkspaceMergeOps.merge` union-by-`id` with local wins)
+    - `lib/features/chart/data/datasources/workspace_local_data_source.dart` (`WorkspaceLocalDataSource` Hive persistence + `guest_backup`)
+    - `lib/features/chart/data/datasources/workspace_remote_data_source.dart` (`SupabaseWorkspaceRemoteDataSource` calling `save_workspace` RPC)
+    - `lib/features/chart/data/repositories/workspace_repository_impl.dart` (**#4**: retries once with `expectedVersion: 0` if `VersionConflictFailure` meets remote delete; SHA-256 skip, `isDirty` queue, `syncDirtyWorkspaces()`, `migrateGuestToCloud()`)
+    - `lib/features/chart/presentation/controllers/active_symbol_controller.dart`, `timeframe_controller.dart`, `workspace_sync_controller.dart` (`workspaceSaveDebounceDurationProvider` 2s debounce + flush), `chart_candles_controller.dart` (historical load + live/gap merge on resume)
+    - `lib/features/chart/presentation/widgets/swm_chart_canvas.dart` (`SwmChartCanvas` 60fps `SwmChart` wrapper with Candlestick/Line/Area, EMA/SMA/BB/RSI/Volume, `DrawingEditor` for HL/TL/Fib, crosshair OHLCV callback), `ohlcv_header_bar.dart`
+    - `lib/features/chart/presentation/screens/chart_screen.dart` (Desktop 3-pane `>=1024px`, Tablet `768..1023px`, Mobile `NavigationBar` `<768px`, `AppLifecycleListener` background flush & gap resync, optional CP-3 panel slots)
+    - `test/features/chart/workspace_sync_test.dart`, `test/features/chart/chart_screen_test.dart`
+  - **Docs:** `docs/COLLABORATION_CHECKPOINTS.md`, `docs/HANDOFF_LOG.md`
+- **Verification Output:**
+  - `fvm flutter analyze` -> `No issues found! (ran in 3.7s)`
+  - `fvm flutter test` -> `88/88` passed (`All tests passed!`)
+- **Next Action for Claude:**
+  1. Push Antigravity's local commits (`git push origin feat/agy-chart-engine dev main`) after verifying clean tree & fast-forward state (per `COLLABORATION_CHECKPOINTS.md` §5.4).
+  2. Complete **CP-2B** on `feat/claude-trade-alerts` (branched from `dev`).
+  3. Run **Gate 2 Mutual Audit** on CP-2A (`domain_purity_test`, WS throttling & lifecycle grace/resync, `save_workspace` conflict merge & `R1–R3` verification) and log results in `docs/HANDOFF_LOG.md`.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`

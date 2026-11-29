@@ -152,4 +152,44 @@ void main() {
     expect(createdHosts.length, 3);
     expect(createdHosts.last, BinanceWsService.wsHosts[1]);
   });
+
+  test('Gate 1 R2 regression: watchKline filters frames by symbol and interval', () async {
+    final createdChannels = <_FakeWebSocketChannel>[];
+    final ws = BinanceWsService(
+      channelFactory: (uri) {
+        final ch = _FakeWebSocketChannel(uri);
+        createdChannels.add(ch);
+        return ch;
+      },
+      random: Random(0),
+    );
+    addTearDown(ws.dispose);
+
+    final ethCandles = <Candle>[];
+    final sub = ws
+        .watchKline(symbol: 'ETHUSDT', timeframe: Timeframe.h1)
+        .listen(ethCandles.add);
+    addTearDown(sub.cancel);
+
+    final ch = createdChannels.first;
+    // Late BTC frame arrives before unsubscribe completes
+    ch.incoming.add(jsonEncode({
+      'stream': 'btcusdt@kline_1h',
+      'data': {
+        'e': 'kline',
+        'k': {'s': 'BTCUSDT', 'i': '1h', 't': 1700000000000, 'o': '95000', 'h': '95500', 'l': '94800', 'c': '95400', 'v': '5', 'x': true},
+      },
+    }));
+    ch.incoming.add(jsonEncode({
+      'stream': 'ethusdt@kline_1h',
+      'data': {
+        'e': 'kline',
+        'k': {'s': 'ETHUSDT', 'i': '1h', 't': 1700000000000, 'o': '3500', 'h': '3550', 'l': '3480', 'c': '3520', 'v': '50', 'x': true},
+      },
+    }));
+
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(ethCandles.length, 1);
+    expect(ethCandles.first.close, 3520);
+  });
 }
