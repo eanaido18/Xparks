@@ -114,15 +114,23 @@ class _Summary extends ConsumerWidget {
 
     return Row(
       children: [
-        _Stat('Cash', PaperTradingPanel.money(account.portfolio.cashBalance), key: const Key('paper-cash')),
-        _Stat('Equity', PaperTradingPanel.money(equity), key: const Key('paper-equity')),
-        _Stat(
-          'Total P&L',
-          PaperTradingPanel.signedMoney(total),
-          color: total >= 0 ? AppColors.bullish : AppColors.bearish,
-          key: const Key('paper-total-pnl'),
+        // Wraps onto extra lines on narrow phones instead of overflowing.
+        Expanded(
+          child: Wrap(
+            spacing: 20,
+            runSpacing: 6,
+            children: [
+              _Stat('Cash', PaperTradingPanel.money(account.portfolio.cashBalance), key: const Key('paper-cash')),
+              _Stat('Equity', PaperTradingPanel.money(equity), key: const Key('paper-equity')),
+              _Stat(
+                'Total P&L',
+                PaperTradingPanel.signedMoney(total),
+                color: total >= 0 ? AppColors.bullish : AppColors.bearish,
+                key: const Key('paper-total-pnl'),
+              ),
+            ],
+          ),
         ),
-        const Spacer(),
         if (isGuest)
           const Tooltip(
             message: 'Guest account: stored on this device only',
@@ -166,22 +174,20 @@ class _Stat extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(right: 20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
-            Text(
-              value,
-              style: TextStyle(
-                color: color ?? AppColors.textPrimary,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(color: AppColors.textMuted, fontSize: 11)),
+          Text(
+            value,
+            style: TextStyle(
+              color: color ?? AppColors.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
-          ],
-        ),
+          ),
+        ],
       );
 }
 
@@ -242,59 +248,71 @@ class _OrderTicketState extends ConsumerState<_OrderTicket> {
     final quantity = _parsedQty;
     final canTrade = !_busy && price != null && quantity != null;
 
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(widget.symbol.symbol, style: const TextStyle(fontWeight: FontWeight.w600)),
+        Text(
+          price == null ? 'Waiting for live price…' : 'Market ${PaperTradingPanel.money(price)}',
+          key: const Key('paper-ticket-price'),
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+        ),
+      ],
+    );
+
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.surfaceElevated,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      // Below 420px the symbol/price line sits above the quantity + buttons row.
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final qtyField = TextField(
+            key: const Key('paper-qty'),
+            controller: _qty,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: 'Quantity',
+              helperText: (price != null && quantity != null)
+                  ? '≈ ${PaperTradingPanel.money(price * quantity)}'
+                  : null,
+            ),
+            onChanged: (_) => setState(() {}),
+          );
+          final buttons = [
+            const SizedBox(width: 8),
+            FilledButton(
+              key: const Key('paper-buy'),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.bullish),
+              onPressed: canTrade ? () => _submit(OrderSide.buy) : null,
+              child: const Text('Buy'),
+            ),
+            const SizedBox(width: 6),
+            FilledButton(
+              key: const Key('paper-sell'),
+              style: FilledButton.styleFrom(backgroundColor: AppColors.bearish),
+              onPressed: canTrade ? () => _submit(OrderSide.sell) : null,
+              child: const Text('Sell'),
+            ),
+          ];
+          if (constraints.maxWidth < 420) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(widget.symbol.symbol, style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(
-                  price == null ? 'Waiting for live price…' : 'Market ${PaperTradingPanel.money(price)}',
-                  key: const Key('paper-ticket-price'),
-                  style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
-                ),
+                info,
+                const SizedBox(height: 8),
+                Row(children: [Expanded(child: qtyField), ...buttons]),
               ],
-            ),
-          ),
-          SizedBox(
-            width: 110,
-            child: TextField(
-              key: const Key('paper-qty'),
-              controller: _qty,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-              decoration: InputDecoration(
-                isDense: true,
-                labelText: 'Quantity',
-                helperText: (price != null && quantity != null)
-                    ? '≈ ${PaperTradingPanel.money(price * quantity)}'
-                    : null,
-              ),
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            key: const Key('paper-buy'),
-            style: FilledButton.styleFrom(backgroundColor: AppColors.bullish),
-            onPressed: canTrade ? () => _submit(OrderSide.buy) : null,
-            child: const Text('Buy'),
-          ),
-          const SizedBox(width: 6),
-          FilledButton(
-            key: const Key('paper-sell'),
-            style: FilledButton.styleFrom(backgroundColor: AppColors.bearish),
-            onPressed: canTrade ? () => _submit(OrderSide.sell) : null,
-            child: const Text('Sell'),
-          ),
-        ],
+            );
+          }
+          return Row(
+            children: [Expanded(child: info), SizedBox(width: 110, child: qtyField), ...buttons],
+          );
+        },
       ),
     );
   }

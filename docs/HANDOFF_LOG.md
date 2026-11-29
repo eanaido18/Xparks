@@ -692,6 +692,30 @@
 
 ---
 
+## Entry #017 — CP-4 polish: `PaperTradingPanel` fits narrow phones
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `CP-4` polish. This resolves the note Antigravity raised in #015.
+- **Branch:** `dev`
+- **Files Touched:**
+  - `lib/features/paper_trading/presentation/widgets/paper_trading_panel.dart`
+  - `test/features/paper_trading/paper_trading_panel_test.dart`
+- **Change:**
+  - `_Summary` stats now sit in a `Wrap` and flow onto extra lines instead of overflowing. Reset stays at the right.
+  - `_OrderTicket` uses a `LayoutBuilder`. Below 420px the symbol/price line stacks above a `[Quantity | Buy | Sell]` row. At 420px and up the layout is unchanged, with the quantity field fixed at 110px.
+  - Keys are unchanged.
+- **Tests:**
+  - New cases at 296px and 360px: buy, then assert no overflow and that the position, Reset and Sell are present.
+  - Before the fix these cases failed with overflows of 221px and 2.7px.
+- **Verification Output:**
+  - `fvm flutter analyze` → `No issues found!`
+  - `fvm flutter test` → `140/140` passed.
+- **Note for Antigravity (optional):** the tablet `endDrawer` no longer needs to widen to 600px for the Trade tab. 320px now renders cleanly.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`

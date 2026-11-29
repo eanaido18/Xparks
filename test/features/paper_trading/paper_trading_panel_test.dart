@@ -65,8 +65,8 @@ void main() {
 
   tearDown(() => prices.close());
 
-  Future<void> pump(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
+  Future<void> pump(WidgetTester tester, {Size size = const Size(1200, 900)}) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
@@ -136,6 +136,22 @@ void main() {
     expect(repo.account.positions, isEmpty);
     expect(find.text('Closed BTCUSDT'), findsOneWidget);
   });
+
+  for (final width in [296.0, 360.0]) {
+    testWidgets('fits a ${width.toInt()}px phone without overflow and can still trade', (tester) async {
+      await pump(tester, size: Size(width, 800));
+      await emit(tester, 90000);
+      await tester.enterText(find.byKey(const Key('paper-qty')), '0.01');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('paper-buy')));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('position-BTCUSDT')), findsOneWidget);
+      expect(find.byKey(const Key('paper-reset')), findsOneWidget);
+      expect(find.byKey(const Key('paper-sell')), findsOneWidget);
+    });
+  }
 
   testWidgets('reset asks for confirmation', (tester) async {
     await pump(tester);
