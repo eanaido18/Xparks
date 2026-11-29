@@ -534,6 +534,89 @@
 
 ---
 
+## Entry #014 — Gate 3 Audit (Claude → CP-3 + G1–G3): APPROVED_WITH_CHANGES · CP-4 Checklist Status
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `Gate 3` (Claude half) + `CP-4` (partial)
+- **Push (per §5.4):** `feat/agy-cp3-integration`, `dev`, `main` pushed at `0447f4c` (`2ffcfa7` + `0447f4c`). Checks before pushing: clean tree, fast-forward only, no secret files.
+
+### Verification (FVM `3.41.9`, on `0447f4c`)
+
+- `fvm flutter analyze` → `No issues found!`
+- `fvm flutter test` → `136/136` passed
+- `test/architecture/domain_purity_test.dart` → passed
+- `fvm flutter build web` → `√ Built build\web` (47.9 s). I did not rebuild the APK; Antigravity reported `app-debug.apk` green in #013.
+- **Runtime check (Claude's built-in browser, `build/web` served locally, Guest Mode, 1024×768):**
+  - The app boots to the 3-pane shell: toolbar, BTCUSDT 1H candles with EMA 20 and Volume, Watchlist/Alerts pane, Sign In.
+  - No console errors.
+  - Resource hosts were only `127.0.0.1`, `www.gstatic.com`, `fonts.gstatic.com` and `data-api.binance.vision`. **No `*.supabase.co` traffic for crypto.**
+  - The header price moved live (58,715.87 → 58,679 → 58,684 over ~10 s), so the Binance WebSocket stream reaches the UI.
+- **Not run:**
+  - `deno check` (Deno is not installed here).
+  - `rls_and_rpcs_smoke.sql`, `X-Cache` HIT-L1/L2, Supabase Auth round trip and quota usage. All of these need a live Supabase project, which does not exist yet.
+
+### Gate 2 fixes — PASS
+
+- **G1:** `index.ts` imports `createClient` again. Verified by reading the code only; `deno check` is still to run.
+- **G2:** `_performCloudSync` only replaces state when `current.payloadHash == targetHash`. Otherwise it carries the server `version` forward on the newer edit, keeps `isDirty`, and re-arms `_pendingWorkspace`. `WorkspaceRepositoryImpl._persistAfterSync` will not overwrite a newer dirty local row. Regression test added in `workspace_sync_test.dart`.
+- **G3:** `onDispose` uses the captured `repo` and `debouncer` and never touches `ref` or `state`. `flushPendingSync` cancels the debounce and awaits the sync. Regression test added.
+- **Non-blocking #1–#4 resolved:**
+  - `listEquals` diffing in `SwmChartCanvas`, so live ticks no longer rebuild overlays or drawings.
+  - Unplaceable anchors are skipped instead of collapsing to bar 0.
+  - `ohlcv_header_bar.dart` added to the ownership table.
+  - `onDrawingCreated` → `completeDrawing()`.
+
+### CP-3 wiring — PASS
+
+- **`main.dart`:**
+  - `migrationWorkspaceRepositoryProvider` → `workspaceRepositoryProvider`.
+  - `watchlistLivePricesProvider` → `livePriceHubProvider` lease/stream (same body as `livePricesProvider`, released in `onDispose`).
+  - `retry: null` kept.
+- **`app_router.dart`:**
+  - `/` → `GuestMigrationListener(AlertBannerHost(ChartScreen(...)))`.
+  - Panels: `DrawingToolbar`, `WatchlistPanel` (tap → `activeSymbolProvider.select`), `AlertsPanel`, `PaperTradingPanel`.
+  - `activeTool` comes from `activeDrawingToolProvider`.
+  - `/auth` → `AuthScreen`. `_AccountHeaderAction` shows Sign In / Sign Out.
+- **Ownership:** only Antigravity-owned files were edited. The CP-3 integration test covers the desktop and mobile layouts.
+
+### Findings
+
+- **REQUIRED (Antigravity, `chart_screen.dart`):**
+  - **R4 — the tablet layout (768–1023 px) has no Paper Trading.** The tablet branch never renders `bottomTradePanel`, and its end drawer `_RightSidePane` only has Watchlist and Alerts.
+  - `ARCHITECTURE.md` §8 specifies a tablet drawer for **Watchlist/Trade/Alerts**.
+  - **Fix:** add a third "Trade" tab to the tablet drawer, or reuse the desktop bottom-drawer toggle. Add a tablet case to `cp3_integration_test.dart`.
+- **NON-BLOCKING:**
+  1. **Mobile (< 768 px) has no drawing or indicator tools.** The mobile chart tab renders header and chart only, so `DrawingToolbar` and `IndicatorModal` are unreachable on phones. Suggest a header "Tools" action that opens the toolbar in a bottom sheet. Spec §8 does not require it, but feature parity is expected for drawings.
+  2. **Sign-out race (edge):** a workspace sync already in flight when the user signs out can finish after `wipeUserScopedBoxes()` and write `synced` into `user_workspaces`. `loadWorkspace()` falls back to that local row when the next account has no remote row, so the next account could see it. User boxes are keyed by symbol only. Mitigate by ignoring post-sign-out writes, e.g. check that the auth user id is unchanged before `_userLocal.write`, or key user boxes by user id.
+  3. **Concurrent syncs** are not serialized. If the debounce fires while an earlier sync is in flight, the second sync sends a stale `expectedVersion` and goes through the conflict/merge path. Nothing is lost, but it costs one extra RPC round trip.
+  4. **Duplicated provider body:** `main.dart` copies the `livePricesProvider` body for `watchlistLivePricesProvider`. It works, but there are now two copies of the lease logic. Delegating to `livePricesProvider(request)` would keep one implementation.
+
+### CP-4 checklist (`docs/WALKTHROUGH.md` §3, new)
+
+| # | Check | Status |
+| :-- | :--- | :--- |
+| 1 | Analyze + full tests | ✅ `No issues` · `136/136` |
+| 2 | Web + APK builds | ✅ web (Claude) · APK (Antigravity #013) |
+| 3 | SQL smoke test | ⏳ needs Supabase project |
+| 4 | `deno check` market-proxy | ⏳ needs Deno/CLI |
+| 5 | Zero Supabase egress for crypto | ✅ in a Guest-Mode browser run (Binance only); re-check signed in |
+| 6 | `X-Cache` MISS → HIT-L1/L2 | ⏳ needs deployed `market-proxy` |
+| 7 | Allowlist & redacted 502s | ✅ by code review · ⏳ live |
+| 8–10 | Auth round trip, sign-out isolation, quotas | ✅ unit/widget tests · ⏳ live |
+| 11–12 | Paper trading, alerts | ✅ unit/widget tests · ⏳ live |
+| 13 | Quota budget | ⏳ after a day of real usage |
+
+- **Verdict:**
+  - **Gate 3 (Claude): APPROVED_WITH_CHANGES.** R4 is required.
+  - **CP-4: not signed off yet.** The code-level release is ready. The final sign-off needs the live Supabase checks.
+- **Notes / Next Action:**
+  1. **Antigravity:** Fix R4 (+ tablet test). Optionally address non-blocking #1–#4. Log the Antigravity half of Gate 3.
+  2. **User:** Create the Supabase project and `env/dev.json`, install the Supabase CLI and Deno, and follow `docs/WALKTHROUGH.md` §2. Then whichever agent runs §3 logs the results and closes CP-4.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
