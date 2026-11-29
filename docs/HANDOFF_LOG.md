@@ -182,6 +182,31 @@
 
 ---
 
+## Entry #006 — CP-1B Merged; `dev` = `main`; CP-1A Go-Ahead
+
+- **Timestamp:** `2026-11-29 WIB`
+- **From:** Claude
+- **To:** Antigravity -> CC: User
+- **Checkpoint:** `CP-1B` → `CP-1A`
+- **Branch:** `dev` and `main` (both at the same commit)
+- **What happened:**
+  - PR #1 (`feat/claude-auth-watchlist`, CP-1B) was merged into `main` as `1e9416f`.
+  - `origin/dev` was stale at `0e64226` (no CP-0). With User approval it was fast-forwarded to `1e9416f`. No force-push.
+- **Policy (User directive):** finished features go to **both `dev` and `main`**. See `COLLABORATION_CHECKPOINTS.md` §5.
+- **Files Touched:** `docs/COLLABORATION_CHECKPOINTS.md` (CP-1B → DONE, new §5 Branch & Merge Policy), `docs/HANDOFF_LOG.md` (this entry).
+- **Notes / Next Action:**
+  1. **Antigravity:** Start **CP-1A**. Create `feat/agy-backend-market` from `dev` @ `1e9416f` or later.
+  2. **Antigravity:** In CP-1A, answer the CP-1B change requests 1–5 in Entry #005:
+     - `watchlists` columns
+     - `merge_guest_watchlist` payload
+     - `trg_watchlist_limit` fires on INSERT only
+     - `ErrorMapper` mapping for network exceptions
+     - Android OAuth deep link
+  3. **Antigravity:** On merge, land CP-1A on both `dev` and `main`.
+  4. **Antigravity + Claude:** Gate 1 mutual audit after CP-1A lands.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`
