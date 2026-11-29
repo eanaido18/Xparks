@@ -486,4 +486,40 @@ void main() {
       ),
     ).called(1);
   });
+
+  test('Gate 3 sign-out race guard: ignores in-flight sync finishing after sign-out box wipe', () async {
+    final rpcCompleter = Completer<int>();
+    String? activeUserId = 'user-1';
+
+    when(
+      () => mockRemote.saveWorkspace(
+        symbol: 'BTCUSDT',
+        assetClass: AssetClass.crypto,
+        payload: any(named: 'payload'),
+        hash: any(named: 'hash'),
+        expectedVersion: 0,
+      ),
+    ).thenAnswer((_) => rpcCompleter.future);
+
+    final repo = WorkspaceRepositoryImpl(
+      guestLocal: WorkspaceLocalDataSource(guestBox, backupBox: backupBox),
+      userLocal: WorkspaceLocalDataSource(userBox, backupBox: backupBox),
+      remote: mockRemote,
+      isGuest: false,
+      currentUserId: () => activeUserId,
+    );
+
+    final ws = repo.defaultWorkspace(btc).copyWith(isDirty: true);
+    await repo.saveLocalImmediate(ws);
+    expect(userBox.isEmpty, isFalse);
+
+    final syncFuture = repo.syncToCloudIfChanged(ws);
+    // Simulate user signing out while RPC is in flight.
+    activeUserId = null;
+    await userBox.clear();
+
+    rpcCompleter.complete(1);
+    await syncFuture;
+    expect(userBox.isEmpty, isTrue);
+  });
 }

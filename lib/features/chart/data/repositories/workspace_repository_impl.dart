@@ -20,17 +20,20 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
     required WorkspaceLocalDataSource userLocal,
     WorkspaceRemoteDataSource? remote,
     required bool isGuest,
+    String? Function()? currentUserId,
     DateTime Function()? clock,
   })  : _guestLocal = guestLocal,
         _userLocal = userLocal,
         _remote = remote,
         _isGuest = isGuest,
+        _currentUserId = currentUserId,
         _clock = clock ?? DateTime.now;
 
   final WorkspaceLocalDataSource _guestLocal;
   final WorkspaceLocalDataSource _userLocal;
   final WorkspaceRemoteDataSource? _remote;
   final bool _isGuest;
+  final String? Function()? _currentUserId;
   final DateTime Function() _clock;
 
   bool get _canUseCloud => !_isGuest && _remote != null;
@@ -120,7 +123,12 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
     required String symbol,
     required String sentHash,
     required ChartWorkspace synced,
+    String? startUserId,
   }) async {
+    // Sign-out guard: ignore an in-flight sync finishing after session reset.
+    if (_currentUserId != null && _currentUserId() != startUserId) {
+      return;
+    }
     final currentLocal = _userLocal.read(symbol);
     if (currentLocal != null &&
         currentLocal.isDirty &&
@@ -144,6 +152,7 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
 
     if (!_canUseCloud) return normalized;
 
+    final startUserId = _currentUserId?.call();
     final lastSyncedHash = _userLocal.getLastSyncedHash(normalized.symbol);
     if (!normalized.isDirty && (hash == lastSyncedHash || normalized.version == 0)) {
       return normalized;
@@ -168,6 +177,7 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
         symbol: normalized.symbol,
         sentHash: hash,
         synced: synced,
+        startUserId: startUserId,
       );
       return synced;
     } on VersionConflictFailure {
@@ -193,6 +203,7 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
           symbol: normalized.symbol,
           sentHash: hash,
           synced: synced,
+          startUserId: startUserId,
         );
         return synced;
       }
@@ -225,6 +236,7 @@ class WorkspaceRepositoryImpl implements WorkspaceRepository {
         symbol: normalized.symbol,
         sentHash: hash,
         synced: synced,
+        startUserId: startUserId,
       );
       return synced;
     }

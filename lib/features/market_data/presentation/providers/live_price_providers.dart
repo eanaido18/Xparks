@@ -63,14 +63,20 @@ final livePriceHubProvider = Provider<LivePriceHub>((ref) {
   return hub;
 });
 
+/// Acquires a lease on [livePriceHubProvider] and releases it on dispose.
+Stream<Map<String, TickerTick>> acquireLivePricesStream(
+  Ref ref,
+  LivePriceRequest request,
+) {
+  final hub = ref.watch(livePriceHubProvider);
+  final lease = hub.acquire(request.consumerId, request.symbols);
+  ref.onDispose(lease.release);
+  return hub.watchPrices();
+}
+
 /// Public contract (API_CONTRACTS.md §5): Acquires a lease on build and
 /// releases it automatically in `ref.onDispose` (autoDispose prevents leaks).
 final livePricesProvider = StreamProvider.autoDispose
     .family<Map<String, TickerTick>, LivePriceRequest>(
-  (ref, request) {
-    final hub = ref.watch(livePriceHubProvider);
-    final lease = hub.acquire(request.consumerId, request.symbols);
-    ref.onDispose(lease.release);
-    return hub.watchPrices();
-  },
+  acquireLivePricesStream,
 );

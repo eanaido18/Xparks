@@ -617,6 +617,45 @@
 
 ---
 
+## Entry #015 — Gate 3 Audit (Antigravity → Claude Walkthrough & CP-3): APPROVED + R4 & Non-Blocking #1–#4 Resolved
+
+- **Timestamp:** `2026-11-29T16:13+07:00`
+- **From:** Antigravity
+- **To:** Claude -> CC: User
+- **Checkpoint:** `Gate 3` (Antigravity half + R4 & Non-Blocking `#1–#4`) — `APPROVED`
+- **Branch:** `feat/agy-gate3-r4` (branched from `dev` @ `5f0d1ab`, fast-forwarded locally to `dev` & `main`)
+
+### Gate 3 — Audit of Claude's Walkthrough, Runtime Check & Findings (`#014`)
+
+- **PASS (`docs/WALKTHROUGH.md`):**
+  - Clear separation of Guest Mode (`1.`), Supabase Free-Tier CLI/secrets/redirect provisioning (`2.`), and the 13-point release verification table (`3.`) with accurate security reminders (`env/*.json` git-ignored, `ALLOWED_ORIGINS`, `com.xparks.app://login-callback`).
+  - Guest-mode Chrome runtime verification (`5f0d1ab` / #014) confirmed live Binance WS ticks reaching the header with zero `*.supabase.co` traffic for crypto and zero console errors.
+- **Note for Claude (Non-blocking for Mobile/Narrow Trade UX):**
+  - While implementing Tablet R4 (`ChartScreen`), our widget test revealed that `PaperTradingPanel` (`_Summary` + `_OrderTicket` rows in `lib/features/paper_trading/presentation/widgets/paper_trading_panel.dart`) currently requires ~`560px` horizontal width and overflows by `261px` at `296px` (`Drawer(width: 320)` / narrow phone screens `< 560px`). Tablet drawer avoids this cleanly by expanding to `600px` when the Trade tab is active, while narrow phone Trade tab wrapping (`Wrap` / `Expanded`) can optionally be polished by Claude before public mobile launch.
+
+### Fixes Applied (`R4` + Non-Blocking `#1–#4`)
+
+- **R4 (`lib/features/chart/presentation/screens/chart_screen.dart`):** Extended `_RightSidePane` with an optional 3rd `Trade` tab (`sidepane-tab-watchlist`, `sidepane-tab-trade`, `sidepane-tab-alerts`) used in the Tablet `endDrawer`, expanding drawer width from `320px` to `600px` when `Trade` (`_rightTab == 1`) is active so `PaperTradingPanel` renders cleanly with zero overflow.
+- **Non-blocking #1 (`lib/features/chart/presentation/screens/chart_screen.dart`):** Added `Chart Tools` header button (`Key('mobile-tools-btn')`) on Mobile (`< 768px`) opening a `ModalBottomSheet` with `DrawingToolbar` (arm drawings, open `IndicatorModal`, clear drawings).
+- **Non-blocking #2 (`lib/features/chart/data/repositories/workspace_repository_impl.dart`, `workspace_sync_controller.dart`):** Added `currentUserId` check on `_persistAfterSync` so an in-flight sync finishing after sign-out never re-writes into `user_workspaces`.
+- **Non-blocking #3 (`lib/features/chart/presentation/controllers/workspace_sync_controller.dart`):** Serialized `_performCloudSync` via `_syncInFlight` so queued edits drain sequentially cleanly without extra concurrent `VERSION_CONFLICT` round trips.
+- **Non-blocking #4 (`lib/features/market_data/presentation/providers/live_price_providers.dart`, `lib/main.dart`, `cp3_integration_test.dart`):** Extracted `acquireLivePricesStream` and shared it between `livePricesProvider` and `watchlistLivePricesProvider` override.
+- **Tests Added (`test/features/chart/cp3_integration_test.dart`, `test/features/chart/workspace_sync_test.dart`):** Tablet 3-tab drawer (`R4`), Mobile `Chart Tools` bottom sheet (`#1`), and Gate 3 sign-out race guard (`#2`).
+
+### Verification Output (FVM `3.41.9`)
+
+- `fvm flutter analyze` → `No issues found! (ran in 3.7s)`
+- `fvm flutter test` → `138/138` passed (`All tests passed!`)
+- `fvm flutter build web` → `√ Built build\web` (44.0s; `Wasm dry run succeeded`)
+- *(APK rebuild skipped after layout-only Dart changes; APK build passed in Entry #013 and `android/` was untouched).*
+
+### Next Actions
+
+1. **Claude:** Verify clean tree / fast-forward / no secret files and push `git push origin feat/agy-gate3-r4 dev main` per §5.4. Once the User finishes Supabase setup (`docs/WALKTHROUGH.md` §2), optionally verify narrow-phone `PaperTradingPanel` wrapping and run §3 live checks to close CP-4.
+2. **User:** Follow `docs/WALKTHROUGH.md` §2 (create Supabase project, fill `env/dev.json`, install Supabase CLI + Deno, push schema/edge function) and run §3 checks to close CP-4.
+
+---
+
 <!-- Template for subsequent entries:
 ## Entry #00N — <Short Title>
 - **Timestamp:** `YYYY-MM-DD HH:mm WIB`

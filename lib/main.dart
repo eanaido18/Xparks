@@ -19,12 +19,7 @@ Future<void> main() async {
         migrationWorkspaceRepositoryProvider.overrideWith(
           (ref) => ref.watch(workspaceRepositoryProvider),
         ),
-        watchlistLivePricesProvider.overrideWith((ref, request) {
-          final hub = ref.watch(livePriceHubProvider);
-          final lease = hub.acquire(request.consumerId, request.symbols);
-          ref.onDispose(lease.release);
-          return hub.watchPrices();
-        }),
+        watchlistLivePricesProvider.overrideWith(acquireLivePricesStream),
       ],
       child: const XparksApp(),
     ),

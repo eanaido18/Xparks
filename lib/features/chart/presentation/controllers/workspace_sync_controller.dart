@@ -39,6 +39,9 @@ final workspaceRepositoryProvider = Provider<WorkspaceRepository>((ref) {
     userLocal: WorkspaceLocalDataSource(userBox, backupBox: backupBox),
     remote: remote,
     isGuest: isGuest,
+    currentUserId: () => AppBootstrap.isSupabaseReady
+        ? Supabase.instance.client.auth.currentUser?.id
+        : null,
   );
 });
 
@@ -53,6 +56,7 @@ class WorkspaceSyncController extends AsyncNotifier<ChartWorkspace> {
   Debouncer? _debouncer;
   ChartWorkspace? _pendingWorkspace;
   bool _syncDirtyChecked = false;
+  bool _syncInFlight = false;
 
   @override
   Future<ChartWorkspace> build() async {
@@ -185,6 +189,11 @@ class WorkspaceSyncController extends AsyncNotifier<ChartWorkspace> {
     ChartWorkspace target,
     WorkspaceRepository repo,
   ) async {
+    if (_syncInFlight) {
+      _pendingWorkspace = target;
+      return;
+    }
+    _syncInFlight = true;
     final targetHash = target.payloadHash;
     if (_pendingWorkspace?.payloadHash == targetHash) {
       _pendingWorkspace = null;
@@ -212,6 +221,15 @@ class WorkspaceSyncController extends AsyncNotifier<ChartWorkspace> {
       }
     } catch (_) {
       // Keeps local isDirty = true so syncDirtyWorkspaces retries on next launch.
+    } finally {
+      _syncInFlight = false;
+      final nextPending = _pendingWorkspace;
+      if (nextPending != null &&
+          nextPending.symbol == target.symbol &&
+          !(_debouncer?.hasPending ?? false) &&
+          ref.mounted) {
+        unawaited(_performCloudSync(nextPending, repo));
+      }
     }
   }
 }

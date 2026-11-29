@@ -172,7 +172,7 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
         key: const Key('chart-tablet-layout'),
         backgroundColor: AppColors.background,
         endDrawer: Drawer(
-          width: 320,
+          width: _rightTab == 1 ? 600 : 320,
           backgroundColor: AppColors.surface,
           child: SafeArea(
             child: _RightSidePane(
@@ -180,6 +180,10 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
               onSelectTab: (i) => setState(() => _rightTab = i),
               watchlistPanel: widget.rightWatchlistPanel ??
                   const _PanelPlaceholder(label: 'Watchlist'),
+              tradePanel: widget.bottomTradePanel ??
+                  const _PanelPlaceholder(
+                    label: r'Paper Trading ($10,000 Virtual)',
+                  ),
               alertsPanel: widget.alertsPanel ??
                   const _PanelPlaceholder(label: 'Price Alerts'),
             ),
@@ -204,7 +208,8 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
                         trailingActions: [
                           ...?widget.headerActions,
                           IconButton(
-                            tooltip: 'Open Watchlist & Alerts',
+                            key: const Key('tablet-drawer-btn'),
+                            tooltip: 'Open Watchlist, Trade & Alerts',
                             icon: const Icon(Icons.menu_open),
                             onPressed: () => Scaffold.of(ctx).openEndDrawer(),
                           ),
@@ -235,7 +240,15 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
                   hoveredCandle: _hoveredCandle,
                   latestCandle: candles.isEmpty ? null : candles.last,
                   workspace: workspace,
-                  trailingActions: widget.headerActions,
+                  trailingActions: [
+                    IconButton(
+                      key: const Key('mobile-tools-btn'),
+                      tooltip: 'Chart Tools',
+                      icon: const Icon(Icons.design_services_outlined, size: 18),
+                      onPressed: () => _openMobileToolsSheet(context),
+                    ),
+                    ...?widget.headerActions,
+                  ],
                 ),
                 Expanded(child: chartArea),
               ],
@@ -329,6 +342,31 @@ class _ChartScreenState extends ConsumerState<ChartScreen> {
       },
     );
   }
+  void _openMobileToolsSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      builder: (_) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Chart Tools',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: 64,
+                child: widget.leftToolbar ?? const _DefaultLeftToolbar(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _RightSidePane extends StatelessWidget {
@@ -337,15 +375,21 @@ class _RightSidePane extends StatelessWidget {
     required this.onSelectTab,
     required this.watchlistPanel,
     required this.alertsPanel,
+    this.tradePanel,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onSelectTab;
   final Widget watchlistPanel;
   final Widget alertsPanel;
+  final Widget? tradePanel;
 
   @override
   Widget build(BuildContext context) {
+    final hasTrade = tradePanel != null;
+    final maxIdx = hasTrade ? 2 : 1;
+    final idx = selectedIndex.clamp(0, maxIdx);
+
     return Column(
       children: [
         Container(
@@ -354,24 +398,41 @@ class _RightSidePane extends StatelessWidget {
             children: [
               Expanded(
                 child: TextButton(
+                  key: const Key('sidepane-tab-watchlist'),
                   onPressed: () => onSelectTab(0),
                   child: Text(
                     'Watchlist',
                     style: TextStyle(
-                      color: selectedIndex == 0
+                      color: idx == 0
                           ? AppColors.textPrimary
                           : AppColors.textMuted,
                     ),
                   ),
                 ),
               ),
+              if (hasTrade)
+                Expanded(
+                  child: TextButton(
+                    key: const Key('sidepane-tab-trade'),
+                    onPressed: () => onSelectTab(1),
+                    child: Text(
+                      'Trade',
+                      style: TextStyle(
+                        color: idx == 1
+                            ? AppColors.textPrimary
+                            : AppColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
               Expanded(
                 child: TextButton(
-                  onPressed: () => onSelectTab(1),
+                  key: const Key('sidepane-tab-alerts'),
+                  onPressed: () => onSelectTab(hasTrade ? 2 : 1),
                   child: Text(
                     'Alerts',
                     style: TextStyle(
-                      color: selectedIndex == 1
+                      color: idx == maxIdx
                           ? AppColors.textPrimary
                           : AppColors.textMuted,
                     ),
@@ -382,7 +443,13 @@ class _RightSidePane extends StatelessWidget {
           ),
         ),
         const Divider(height: 1),
-        Expanded(child: selectedIndex == 0 ? watchlistPanel : alertsPanel),
+        Expanded(
+          child: switch (idx) {
+            0 => watchlistPanel,
+            1 when hasTrade => tradePanel!,
+            _ => alertsPanel,
+          },
+        ),
       ],
     );
   }

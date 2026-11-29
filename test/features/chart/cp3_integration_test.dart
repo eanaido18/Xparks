@@ -190,12 +190,7 @@ void main() {
         livePricesProvider.overrideWith(
           (_, LivePriceRequest _) => Stream.value(ticks),
         ),
-        watchlistLivePricesProvider.overrideWith((ref, request) {
-          final hub = ref.watch(livePriceHubProvider);
-          final lease = hub.acquire(request.consumerId, request.symbols);
-          ref.onDispose(lease.release);
-          return hub.watchPrices();
-        }),
+        watchlistLivePricesProvider.overrideWith(acquireLivePricesStream),
         watchlistRepositoryProvider.overrideWithValue(mockWatchlist),
         paperTradingRepositoryProvider.overrideWithValue(mockPaper),
         alertRepositoryProvider.overrideWithValue(mockAlert),
@@ -266,16 +261,61 @@ void main() {
     await tester.fling(find.byType(SwmChart), const Offset(80, 0), 500);
     await tester.pumpAndSettle();
 
+    // Open Chart Tools sheet on mobile and arm Horizontal Line tool
+    await tester.tap(find.byKey(const Key('mobile-tools-btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Chart Tools'), findsOneWidget);
+    expect(find.byType(DrawingToolbar), findsOneWidget);
+    await tester.tap(find.byKey(const Key('tool-hl')));
+    await tester.pump();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ChartScreen)),
+    );
+    expect(container.read(activeDrawingToolProvider), DrawingToolType.horizontalLine);
+
+    // Dismiss sheet before opening Watchlist tab
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
     // Open Watchlist tab and pick ETHUSDT -> should switch active symbol and return to Chart tab
     await tester.tap(find.text('Watchlist').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('ETHUSDT'));
     await tester.pumpAndSettle();
 
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(ChartScreen)),
-    );
     expect(container.read(activeSymbolProvider), eth);
     expect(find.byKey(const Key('header-symbol')), findsOneWidget);
+  });
+
+  testWidgets('CP-3 Tablet integration renders endDrawer with Watchlist, Trade and Alerts tabs (R4)', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(900, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(buildApp(const Size(900, 768)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chart-tablet-layout')), findsOneWidget);
+    expect(find.byType(DrawingToolbar), findsOneWidget);
+    expect(find.byType(SwmChart), findsOneWidget);
+
+    await tester.fling(find.byType(SwmChart), const Offset(80, 0), 500);
+    await tester.pumpAndSettle();
+
+    // Open tablet endDrawer -> Watchlist default
+    await tester.tap(find.byKey(const Key('tablet-drawer-btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(WatchlistPanel), findsOneWidget);
+
+    // Switch to Trade tab (R4) -> PaperTradingPanel rendered
+    await tester.tap(find.byKey(const Key('sidepane-tab-trade')));
+    await tester.pumpAndSettle();
+    expect(find.byType(PaperTradingPanel), findsOneWidget);
+    expect(find.byKey(const Key('paper-cash')), findsOneWidget);
+
+    // Switch to Alerts tab -> AlertsPanel rendered
+    await tester.tap(find.byKey(const Key('sidepane-tab-alerts')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertsPanel), findsOneWidget);
+    expect(find.byKey(const Key('alerts-count')), findsOneWidget);
   });
 }
